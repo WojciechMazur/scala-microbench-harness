@@ -26,6 +26,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           native: 'true'
+          apps: scalafmt
       - uses: actions/setup-node@v6
         with:
           node-version: '25'

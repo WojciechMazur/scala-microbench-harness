@@ -4,13 +4,16 @@ inputs:
   native:
     description: Install Native build dependencies
     default: 'false'
+  apps:
+    description: Coursier applications to install, such as scalafmt
+    default: ''
 runs:
   using: composite
   steps:
     - uses: coursier/setup-action@v3
       with:
         jvm: temurin:25
-        apps: scalafmt
+        apps: ${{ inputs.apps }}
     # setup-sbt runs `unzip -o <zip> -d <dir>`, which some Windows images lack; Windows' own tar reads zip files.
     - name: Provide unzip on Windows
       if: runner.os == 'Windows'
