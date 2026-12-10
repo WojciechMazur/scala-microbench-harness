@@ -409,6 +409,7 @@ object Main:
         iteration.profiles.foreach { profile =>
           out.writeUTF(profile.label); out.writeUTF(profile.unit); out.writeDouble(profile.value)
           out.writeUTF(profile.policy.name())
+          out.writeUTF(profile.detail)
         }
       }
     finally out.close()
@@ -450,7 +451,8 @@ object Main:
             label = in.readUTF(),
             unit = in.readUTF(),
             value = in.readDouble(),
-            policy = AggregationPolicy.valueOf(in.readUTF())
+            policy = AggregationPolicy.valueOf(in.readUTF()),
+            detail = in.readUTF()
           )
         }
         IterationResult(score, workers, trial, profiles)

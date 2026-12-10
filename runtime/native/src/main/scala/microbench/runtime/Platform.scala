@@ -122,7 +122,10 @@ object Platform extends ProcessPlatform:
   )("the none garbage collector never collects")
 
   override def profilers: Vector[Profiler] =
-    super.profilers :+ Profilers.unavailable("comp", "JIT compiler profiling", "Scala Native compiles ahead of time")
+    super.profilers ++ Vector(
+      Profilers.unavailable("comp", "JIT compiler profiling", "Scala Native compiles ahead of time"),
+      OsStackProfiler
+    )
 
   override def buildWarnings: Seq[String] =
     Option

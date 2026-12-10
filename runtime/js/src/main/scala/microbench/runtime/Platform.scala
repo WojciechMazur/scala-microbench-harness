@@ -67,6 +67,9 @@ private[runtime] object Host extends js.Object:
   def mempoolStart(): Unit = js.native
   def mempoolStop(): js.Dictionary[Double] = js.native
   def v8Flags(flags: String): Unit = js.native
+  def cpuProfileStart(intervalMicros: Int): Unit = js.native
+  def cpuProfileClock(): Double = js.native
+  def cpuProfileStop(lines: Int, intervals: js.Array[Double]): js.Array[Any] = js.native
   def stringify(value: js.Any): String = js.native
   def parse(text: String): js.Dynamic = js.native
   def write(path: String, text: String): Unit = js.native
@@ -82,6 +85,8 @@ private[runtime] object Host extends js.Object:
   def readUserOutput(channel: Int): Int8Array = js.native
   def releaseUserOutput(): Unit = js.native
   def exit(status: Int): Unit = js.native
+
+end Host
 
 object Platform:
   def restoreCallerInterrupt(): Unit = ()
@@ -146,7 +151,8 @@ object Platform:
     new GcProfiler(gcMemory),
     new MemPoolProfiler(memoryPools),
     Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark"),
-    V8CompilerProfiler(isWasm)
+    V8CompilerProfiler(isWasm),
+    V8StackProfiler(isWasm)
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */
@@ -388,7 +394,8 @@ object Platform:
             label = profile.label,
             unit = profile.unit,
             value = profile.value.toString,
-            policy = profile.policy.name()
+            policy = profile.policy.name(),
+            detail = profile.detail
           )
         }*)
       )
@@ -445,7 +452,8 @@ object Platform:
           profile.label.asInstanceOf[String],
           profile.value.asInstanceOf[String].toDouble,
           profile.unit.asInstanceOf[String],
-          AggregationPolicy.valueOf(profile.policy.asInstanceOf[String])
+          AggregationPolicy.valueOf(profile.policy.asInstanceOf[String]),
+          profile.detail.asInstanceOf[String]
         )
       }
       IterationResult(score, workers, trial, profiles)

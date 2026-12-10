@@ -7,6 +7,7 @@ object ProfilerChecks:
   val verifyMempoolProfiler = taskKey[Unit]("Check -prof mempool against a known retained footprint")
   val verifyPausesProfiler = taskKey[Unit]("Check -prof pauses against collections and sleeping benchmarks")
   val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
+  val verifyStackProfiler = taskKey[Unit]("Check -prof stack against a known split of the work")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -144,7 +145,41 @@ object ProfilerChecks:
     assert(unstable >= 1, s"[js] unstable benchmark did not deoptimize")
     assert(recompiled > compiled, s"[js] no recompilation after the deoptimization: $recompiled, $compiled")
 
+  /** Share of `hotSpot` among the RUNNABLE top frames in `hotSpot` and `coldSpot`, from the text report. */
+  private def hotShare(platform: String, report: String): Double =
+    val section = report.linesIterator
+      .dropWhile(!_.contains("[Thread state: RUNNABLE]"))
+      .drop(1)
+      .takeWhile(_.trim.nonEmpty)
+      .toVector
+    val Line = raw"\s*([0-9.]+)%\s+([0-9.]+)%\s+(.*)".r
+    val shares = section.collect { case Line(_, share, frame) => frame -> share.toDouble }
+    // Minified Scala.js names leave only the source position, inside the method's body.
+    val source = IO.readLines(FixtureBuild.fixtures / "profilers/ProfilerBenchmarks.scala")
+    def body(method: String): Range =
+      val start = source.indexWhere(_.contains(s"def $method(")) + 1
+      start to start + source.drop(start).indexWhere(_.trim.isEmpty)
+    def share(method: String) = shares.filter { (frame, _) =>
+      frame.contains(method) || body(method).exists(line => frame.contains(s"ProfilerBenchmarks.scala:$line)"))
+    }.map(_._2).sum
+    val (hot, cold) = (share("hotSpot"), share("coldSpot"))
+    assert(hot + cold > 0, s"[$platform] neither method sampled:\n${section.mkString("\n")}")
+    hot / (hot + cold)
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyStackProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      // Upstream JMH prints its stack profile on the console only; SMH also writes it into the text report.
+      val reports = platforms.filter(Set("native", "js")).map(p => p -> root / "run" / p / "stack.txt") ++
+        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "stack.txt"))
+      for (platform, file) <- reports do
+        val report = IO.read(file)
+        IO.copyFile(file, evidence / s"stack-$platform.txt")
+        val share = hotShare(platform, report)
+        log.info(f"[$platform] hotSpot: ${share * 100}%.1f%% of hotSpot and coldSpot samples, 90%% expected")
+        assert(share > 0.75 && share < 0.98, s"[$platform] hotSpot share $share:\n$report")
+    },
     verifyCompProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
