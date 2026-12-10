@@ -161,4 +161,22 @@ class ProfilerTest:
     assertTrue(report, report.contains(" 75.0%  81.8% hot"))
     assertTrue(report, report.contains("....[Thread state: WAITING]"))
 
+  @Test def perfStatCountsAreNormalizedPerOperation(): Unit =
+    val output = """# started on Fri Dec 11 10:00:00 2026
+                   |
+                   |1500.25,msec,task-clock,1500250000,100.00,1.000,CPUs utilized
+                   |3000000000,,cycles:u,1500250000,100.00,,
+                   |2000000000,,instructions:u,1500250000,100.00,0.67,insn per cycle
+                   |1000000000,,instructions:u,750000000,50.00,,
+                   |<not supported>,,L1-icache-load-misses:u,0,100.00,,
+                   |""".stripMargin
+    val counts = PerfNormProfiler.parse(output).toMap
+    assertEquals(Map("task-clock" -> 1500.25, "cycles:u" -> 3e9, "instructions:u" -> 3e9), counts)
+    val results = PerfNormProfiler.normalize(counts.toVector, 1000).map(r => r.label -> r).toMap
+    assertEquals(1.50025, results("task-clock").value, 1e-12)
+    assertEquals("#/op", results("instructions:u").unit)
+    assertEquals(3e6, results("instructions:u").value, 0.0)
+    assertEquals(1.0, results("CPI").value, 0.0)
+    assertEquals("insns/clk", results("IPC").unit)
+
 end ProfilerTest
