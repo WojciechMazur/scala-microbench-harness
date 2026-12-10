@@ -64,6 +64,8 @@ private[runtime] object Host extends js.Object:
   val gcProfileExact: Boolean = js.native
   def gcProfileStart(): Unit = js.native
   def gcProfileStop(): js.Array[Double] = js.native
+  def mempoolStart(): Unit = js.native
+  def mempoolStop(): js.Array[Any] = js.native
   def stringify(value: js.Any): String = js.native
   def parse(text: String): js.Dynamic = js.native
   def write(path: String, text: String): Unit = js.native
@@ -139,7 +141,19 @@ object Platform:
         val measured = Host.gcProfileStop()
         GcProfiler.results(alloc, true, measured(0), measured(1).toLong, measured(2), allOperations, elapsed)
 
-  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory))
+  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory), memPoolProfiler)
+
+  /** [[MemPoolProfiler]] over V8's heap spaces. */
+  object memPoolProfiler extends MemPoolProfiler:
+    def description: String = "Memory pool/footprint profiling via V8 heap spaces"
+    protected def resetPeaks(): Unit = Host.mempoolStart()
+
+    protected def peaks(): Vector[(String, Double)] =
+      Host.mempoolStop().toVector.grouped(2).map(pair =>
+        pair(0).asInstanceOf[String] -> pair(1).asInstanceOf[Double]
+      ).toVector
+
+    override protected def isCode(pool: String): Boolean = pool.startsWith("code_")
 
   def requestGC(): Unit = Host.requestGC()
 

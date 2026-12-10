@@ -54,3 +54,18 @@ class AllocationBytes:
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 class AllocationChurn:
   @Benchmark def churn(): Array[AnyRef] = new Array[AnyRef](1 << 17)
+
+/** Known answer for `-prof mempool`: 2^20 live objects in the benchmark state, against none. */
+@State(Scope.Benchmark)
+@BenchmarkMode(Array(Mode.AverageTime))
+class FootprintLarge:
+  var retained: Array[AnyRef] = Array.fill(1 << 20)(new Object)
+
+  @Benchmark def touch(): Int = retained.length
+
+@State(Scope.Benchmark)
+@BenchmarkMode(Array(Mode.AverageTime))
+class FootprintSmall:
+  var retained: Array[AnyRef] = Array.empty
+
+  @Benchmark def touch(): Int = retained.length

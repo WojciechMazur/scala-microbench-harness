@@ -99,6 +99,7 @@ if (argv[0] === '--supervise') {
     cpu: os.cpus()[0]?.model ?? 'unknown', nodeOptions: JSON.stringify(process.execArgv) };
   let consumed;
   let gcProfile;
+  let mempoolProfiler;
   let forkEvents = [];
   let userOutput = [];
   const userFiles = ['user-stdout.bin', 'user-stderr.bin', 'framework.bin'];
@@ -148,6 +149,22 @@ if (argv[0] === '--supervise') {
         ? heap.used_heap_size - gcProfile.used + freed : heap.total_allocated_bytes - gcProfile.allocated;
       gcProfile = undefined;
       return [allocated, statistics.length, cost / 1000];
+    },
+    // -prof mempool: V8 keeps no peaks, so take the largest use before each collection and at the end.
+    mempoolStart() {
+      mempoolProfiler = new v8.GCProfiler();
+      mempoolProfiler.start();
+    },
+    // [space, peak bytes, ...]
+    mempoolStop() {
+      const { statistics } = mempoolProfiler.stop();
+      mempoolProfiler = undefined;
+      const peaks = new Map();
+      const observe = (name, used) => peaks.set(name, Math.max(peaks.get(name) ?? 0, used));
+      for (const entry of statistics)
+        for (const space of entry.beforeGC.heapSpaceStatistics) observe(space.spaceName, space.spaceUsedSize);
+      for (const space of v8.getHeapSpaceStatistics()) observe(space.space_name, space.space_used_size);
+      return [...peaks].flat();
     },
     sleep(milliseconds) {
       if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);

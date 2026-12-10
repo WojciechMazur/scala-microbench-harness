@@ -21,6 +21,8 @@ import java.lang.management.ManagementFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 
+import scala.jdk.CollectionConverters.*
+
 import com.sun.management.ThreadMXBean
 import org.openjdk.jmh.annotations.Mode
 
@@ -60,7 +62,10 @@ trait ProcessPlatform:
   def jvmInfo: Option[JvmInfo] = None
 
   /** Profilers available with `-prof`, including those this platform cannot run. */
-  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory))
+  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory), memPoolProfiler)
+
+  /** Why memory pools cannot be read, or `None` when they can. */
+  protected def memoryPoolsUnsupported: Option[String] = None
 
   /** Why allocated bytes per thread cannot be measured, when the thread MXBean does not support it. */
   protected def allocationUnsupportedReason: String = "this runtime does not measure allocated memory per thread"
@@ -96,6 +101,15 @@ trait ProcessPlatform:
         if c > 0 then count += c
         if t > 0 then time += t
       (count, time)
+
+  /** [[MemPoolProfiler]] through the memory pool MXBeans. */
+  object memPoolProfiler extends MemPoolProfiler:
+    private lazy val pools = ManagementFactory.getMemoryPoolMXBeans().asScala.toVector
+    def description: String = "Memory pool/footprint profiling via standard MBeans"
+    override def unsupported: Option[String] = memoryPoolsUnsupported
+    protected def resetPeaks(): Unit = pools.foreach(_.resetPeakUsage())
+    protected def peaks(): Vector[(String, Double)] = pools.map(p => p.getName() -> p.getPeakUsage().getUsed().toDouble)
+    override protected def isCode(pool: String): Boolean = pool.contains("CodeHeap") || pool.contains("Code Cache")
 
   /** Build settings that make measurements unrepresentative, reported once per run. */
   def buildWarnings: Seq[String] = Nil

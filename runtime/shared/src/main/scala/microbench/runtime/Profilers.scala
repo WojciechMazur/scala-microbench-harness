@@ -268,3 +268,30 @@ object GcProfiler:
     results.result()
 
 end GcProfiler
+
+/** `-prof mempool`: the peak use of every memory pool during each iteration, as JMH's `MemPoolProfiler`. */
+abstract class MemPoolProfiler extends Profiler:
+  def name: String = "mempool"
+
+  /** Restarts peak tracking. */
+  protected def resetPeaks(): Unit
+
+  /** Peak used bytes of every pool since [[resetPeaks]]. */
+  protected def peaks(): Vector[(String, Double)]
+
+  /** Pools of compiled code, also reported together as `mempool.total.codeheap.used`. */
+  protected def isCode(pool: String): Boolean = false
+
+  def session(options: Map[String, String], threads: Int): ProfilerSession = new ProfilerSession:
+    override def iterationStart(measurement: Boolean): Unit = resetPeaks()
+    def iterationStop(allOperations: Long): Vector[ProfilerResult] = MemPoolProfiler.results(peaks(), isCode)
+
+object MemPoolProfiler:
+
+  /** JMH's results, in KiB: every pool, the code pools and the total. */
+  def results(peaks: Vector[(String, Double)], isCode: String => Boolean): Vector[ProfilerResult] =
+    def kib(label: String, bytes: Double) = ProfilerResult(label, bytes / 1024, "KiB", AggregationPolicy.MAX)
+    val code = peaks.collect { case (pool, bytes) if isCode(pool) => bytes }
+    peaks.map((pool, bytes) => kib(s"mempool.$pool.used", bytes)) ++
+      Option.when(code.nonEmpty)(kib("mempool.total.codeheap.used", code.sum)) :+
+      kib("mempool.total.used", peaks.map(_._2).sum)
