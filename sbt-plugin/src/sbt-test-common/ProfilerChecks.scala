@@ -6,6 +6,7 @@ object ProfilerChecks:
   val verifyGcProfiler = taskKey[Unit]("Check -prof gc results against known allocations and upstream JMH")
   val verifyMempoolProfiler = taskKey[Unit]("Check -prof mempool against a known retained footprint")
   val verifyPausesProfiler = taskKey[Unit]("Check -prof pauses against collections and sleeping benchmarks")
+  val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -121,7 +122,37 @@ object ProfilerChecks:
     val quiet = find("Pauses.sleep").score("pauses").filterNot(_.isNaN).getOrElse(0.0)
     assert(quiet < collect.score("pauses").get / 4, s"[$platform] sleeping paused for $quiet ms")
 
+  /** JIT compilation time, as upstream JMH reports it. */
+  private def checkJitTime(platform: String, runs: Vector[Run]): Unit =
+    runs.foreach { run =>
+      assert(run.score("compiler.time.total").exists(_ > 0), s"[$platform] ${run.key}: no compilation time")
+      assert(
+        run.metrics.get("compiler.time.profiled").exists(_._2 == "ms"),
+        s"[$platform] ${run.key}: no profiled time"
+      )
+    }
+
+  /** V8 deoptimizes the call when a second class appears, and optimizes it again. */
+  private def checkDeopts(runs: Vector[Run], log: Logger): Unit =
+    def score(name: String, label: String) =
+      runs.find(_.name == name).flatMap(_.score(label)).getOrElse(sys.error(s"[js] no $label for $name"))
+    def compare(label: String) = (score("DeoptsUnstable.area", label), score("DeoptsStable.area", label))
+    // The harness itself deoptimizes a few times in every fork, so only the recompilations tell the two apart.
+    val (unstable, stable) = compare("compiler.deopts")
+    val (recompiled, compiled) = compare("compiler.compilations")
+    log.info(s"[js] measurement: unstable $unstable deopts, $recompiled compilations; stable $stable, $compiled")
+    assert(unstable >= 1, s"[js] unstable benchmark did not deoptimize")
+    assert(recompiled > compiled, s"[js] no recompilation after the deoptimization: $recompiled, $compiled")
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyCompProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      if platforms.contains("jvm") then
+        checkJitTime("jvm", load("comp", "jvm", root / "run" / "jvm" / "comp.json", log))
+        checkJitTime("smh-jvm", load("comp", "smh-jvm", smhResult(root, "comp.json"), log))
+      if platforms.contains("js") then checkDeopts(load("comp", "js", root / "run" / "js" / "comp.json", log), log)
+    },
     verifyPausesProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log

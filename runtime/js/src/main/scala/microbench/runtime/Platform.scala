@@ -66,6 +66,7 @@ private[runtime] object Host extends js.Object:
   def gcProfileStop(): js.Array[Double] = js.native
   def mempoolStart(): Unit = js.native
   def mempoolStop(): js.Dictionary[Double] = js.native
+  def v8Flags(flags: String): Unit = js.native
   def stringify(value: js.Any): String = js.native
   def parse(text: String): js.Dynamic = js.native
   def write(path: String, text: String): Unit = js.native
@@ -144,7 +145,8 @@ object Platform:
   def profilers: Vector[Profiler] = Vector(
     new GcProfiler(gcMemory),
     new MemPoolProfiler(memoryPools),
-    Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark")
+    Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark"),
+    V8CompilerProfiler(isWasm)
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */
@@ -298,11 +300,11 @@ object Platform:
           if forkFailure != null && (forkFailure ne cleanupFailure) then cleanupFailure.addSuppressed(forkFailure)
           throw cleanupFailure
     val outcome = Host.parse(text)
-    val output = outcome.output.asInstanceOf[String]
+    val (output, profiled) = Profilers.forkOutput(config.profilers, outcome.output.asInstanceOf[String])
     if output.nonEmpty then observer.diagnosticOutput.write(output.getBytes("UTF-8"))
     val decoded = try decode(outcome.result.asInstanceOf[String])
     catch case failure: BenchmarkForkFailure => BenchmarkForkFailure.verify(failure, mode, config)
-    ForkResults.verify(mode, config, decoded)
+    Profilers.attachToLast(ForkResults.verify(mode, config, decoded), profiled)
 
   end forked
 

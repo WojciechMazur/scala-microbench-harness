@@ -26,5 +26,7 @@ import microbench.{run, suite}
     suite[AllocationBytes],
     suite[AllocationChurn],
     suite[Footprint],
-    suite[Pauses]
+    suite[Pauses],
+    suite[DeoptsUnstable],
+    suite[DeoptsStable]
   )
