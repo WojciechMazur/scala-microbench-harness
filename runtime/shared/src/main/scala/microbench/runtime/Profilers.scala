@@ -270,23 +270,31 @@ object GcProfiler:
 end GcProfiler
 
 /** `-prof mempool`: the peak use of every memory pool during each iteration, as JMH's `MemPoolProfiler`. */
-abstract class MemPoolProfiler extends Profiler:
+final class MemPoolProfiler(pools: MemPoolProfiler.Pools) extends Profiler:
   def name: String = "mempool"
-
-  /** Restarts peak tracking. */
-  protected def resetPeaks(): Unit
-
-  /** Peak used bytes of every pool since [[resetPeaks]]. */
-  protected def peaks(): Vector[(String, Double)]
-
-  /** Pools of compiled code, also reported together as `mempool.total.codeheap.used`. */
-  protected def isCode(pool: String): Boolean = false
+  def description: String = pools.description
+  override def unsupported: Option[String] = pools.unsupported
 
   def session(options: Map[String, String], threads: Int): ProfilerSession = new ProfilerSession:
-    override def iterationStart(measurement: Boolean): Unit = resetPeaks()
-    def iterationStop(allOperations: Long): Vector[ProfilerResult] = MemPoolProfiler.results(peaks(), isCode)
+    override def iterationStart(measurement: Boolean): Unit = pools.resetPeaks()
+    def iterationStop(allOperations: Long): Vector[ProfilerResult] =
+      MemPoolProfiler.results(pools.peaks(), pools.isCode)
 
 object MemPoolProfiler:
+
+  /** What a platform can measure for [[MemPoolProfiler]]. */
+  trait Pools:
+    def description: String
+    def unsupported: Option[String] = None
+
+    /** Restarts peak tracking. */
+    def resetPeaks(): Unit
+
+    /** Peak used bytes of every pool since [[resetPeaks]]. */
+    def peaks(): Vector[(String, Double)]
+
+    /** Pools of compiled code, also reported together as `mempool.total.codeheap.used`. */
+    def isCode(pool: String): Boolean
 
   /** JMH's results, in KiB: every pool, the code pools and the total. */
   def results(peaks: Vector[(String, Double)], isCode: String => Boolean): Vector[ProfilerResult] =

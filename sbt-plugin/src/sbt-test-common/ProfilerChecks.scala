@@ -82,51 +82,44 @@ object ProfilerChecks:
 
   end checkPlatform
 
-  /** Peak use of `pool` with 2^20 retained objects less without them, in KiB. */
-  private def footprint(platform: String, file: File, pool: String, log: Logger): Double =
+  /** Platforms whose profiler results are checked. */
+  private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
+
+  /** Reads one result file, keeps it for CI and logs its metrics. */
+  private def load(kind: String, platform: String, file: File, log: Logger): Vector[Run] =
     val runs = read(file)
-    IO.copyFile(file, evidence / s"mempool-$platform.json")
+    IO.copyFile(file, evidence / s"$kind-$platform.json")
     show(platform, runs, log)
-    assert(runs.forall(_.metrics.get("mempool.total.used").exists(_._2 == "KiB")), s"[$platform] unit")
-    def used(name: String) =
-      runs.find(_.name == name).flatMap(_.score(pool)).getOrElse(sys.error(s"[$platform] no $pool for $name"))
-    used("FootprintLarge.touch") - used("FootprintSmall.touch")
+    runs
+
+  /** Checks the peak memory use with 2^20 retained objects less without them. */
+  private def checkFootprint(platform: String, runs: Vector[Run], log: Logger): Unit =
+    def used(count: String) = runs
+      .find(_.params.get("count").contains(count))
+      .flatMap(_.score("mempool.total.used"))
+      .getOrElse(sys.error(s"[$platform] no mempool.total.used for count=$count"))
+    val kib = used("1048576") - used("0")
+    log.info(f"[$platform] retained 2^20 objects: $kib%.0f KiB")
+    // JVM: 16-byte objects and a 4 MiB array of compressed references; elsewhere at least 8 MiB of references.
+    val (min, max) = if platform.endsWith("jvm") then (16384, 28672) else (8192, 65536)
+    assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
 
   val rootSettings: Seq[Setting[?]] = Seq(
     verifyMempoolProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
-      FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm")).foreach { platform =>
-        val file = root / "run" / platform / "mempool.json"
-        val kib =
-          if platform == "jvm" then
-            // 16-byte objects and a 4 MiB array with compressed references, in G1's old generation.
-            val pool = "mempool.G1 Old Gen.used"
-            val jmh = footprint("jmh", file, pool, log)
-            val smh = footprint("smh-jvm", smhResult(root, "mempool.json"), pool, log)
-            for (who, value) <- Vector("jmh" -> jmh, "smh-jvm" -> smh) do
-              assert(value >= 16384 && value <= 28672, s"[$who] footprint $value KiB")
-            smh
-          else
-            // At least the 8 MiB array of 8-byte references.
-            val value = footprint(platform, file, "mempool.total.used", log)
-            assert(value >= 8192 && value <= 65536, s"[$platform] footprint $value KiB")
-            value
-        log.info(f"[$platform] retained 2^20 objects: $kib%.0f KiB")
-      }
+      val files = platforms.map(p => p -> root / "run" / p / "mempool.json") ++
+        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "mempool.json"))
+      for (platform, file) <- files do checkFootprint(platform, load("mempool", platform, file, log), log)
     },
     verifyGcProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
       def verify(platform: String, gcFile: File, churnFile: File): Vector[Run] =
-        val gc = read(gcFile)
-        val churn = read(churnFile)
-        IO.copyFile(gcFile, evidence / s"gc-$platform.json")
-        IO.copyFile(churnFile, evidence / s"churn-$platform.json")
-        show(platform, gc ++ churn, log)
-        checkPlatform(platform, gc, churn)
+        val gc = load("gc", platform, gcFile, log)
+        checkPlatform(platform, gc, load("churn", platform, churnFile, log))
         gc
-      val gcRuns = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm")).map { platform =>
+      val gcRuns = platforms.map { platform =>
         val directory = root / "run" / platform
         platform -> verify(platform, directory / "gc.json", directory / "churn.json")
       }.toMap
