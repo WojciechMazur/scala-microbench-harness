@@ -29,6 +29,8 @@ object BenchmarkRunner:
       println(Options.help); return Vector.empty
     if options.listFormats then
       println("Available formats: " + Reports.formats.mkString(", ")); return Vector.empty
+    if options.listProfilers then
+      print(Profilers.listing); return Vector.empty
     val suites = (Platform.inventory ++ options.suites).distinct.sorted
     require(
       suites.nonEmpty,
@@ -86,6 +88,7 @@ object BenchmarkRunner:
       return Vector.empty
     Platform.ensureMeasurementHealthy()
     ForkOutputFailure.check()
+    Profilers.validate(options.configuration(Configuration()).profilers)
     options.output.foreach(Platform.validateOutput)
     def expandedModes(modes: Vector[Mode]): Vector[Mode] =
       if modes.contains(Mode.All) then Vector(Mode.Throughput, Mode.AverageTime, Mode.SampleTime, Mode.SingleShotTime)

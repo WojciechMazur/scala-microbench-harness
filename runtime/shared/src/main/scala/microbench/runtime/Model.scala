@@ -123,7 +123,8 @@ final case class Configuration(
     warmupTime: TimeValue = null,
     measurementTime: TimeValue = null,
     timeoutTime: TimeValue = null,
-    parameterOrder: Map[String, Int] = Map.empty
+    parameterOrder: Map[String, Int] = Map.empty,
+    profilers: Vector[String] = Vector.empty
 )
 
 object Configuration:
@@ -164,7 +165,8 @@ object Configuration:
     "-to.time" -> timeout(c).getTime().toString,
     "-to.unit" -> timeout(c).getTimeUnit().name()
   ) ++ Option.when(c.threadGroups.nonEmpty)("-tg" -> c.threadGroups.mkString(",")).toMap ++
-    c.parameterOrder.map { case (name, order) => ("-parameterOrder." + name) -> order.toString }
+    c.parameterOrder.map { case (name, order) => ("-parameterOrder." + name) -> order.toString } ++
+    c.profilers.zipWithIndex.map { case (spec, index) => ("-prof." + index) -> spec }
 
 end Configuration
 
@@ -178,8 +180,15 @@ final case class WarmupRequest(
 
 object WarmupRequest:
 
+  /** Bulk warmups produce no results, so they run without profilers. */
   def configuration(c: Configuration): Configuration =
-    c.copy(measurementIterations = 0, measurementNanos = 0, measurementBatchSize = 1, measurementTime = TimeValue.NONE)
+    c.copy(
+      measurementIterations = 0,
+      measurementNanos = 0,
+      measurementBatchSize = 1,
+      measurementTime = TimeValue.NONE,
+      profilers = Vector.empty
+    )
 
   def execute(
       requests: Vector[WarmupRequest],

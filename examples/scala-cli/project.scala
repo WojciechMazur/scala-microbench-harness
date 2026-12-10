@@ -6,7 +6,8 @@
 //> using dep io.github.wojciechmazur::microbench::1.0.0
 //> using files ../shared/src/main/scala
 // The libraries are built with this Scala Native version; older ones cannot read them.
-//> using nativeVersion 0.5.13
+//> using nativeVersion 0.5.14-20261210-320e4fb-SNAPSHOT
+//> using repository https://central.sonatype.com/repository/maven-snapshots/
 
 // Measure optimized code: these only apply to the platform being built.
 //> using nativeMode release-full

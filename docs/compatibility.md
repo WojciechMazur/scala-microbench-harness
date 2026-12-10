@@ -14,7 +14,21 @@ benchmark harness at compile time and the SMH runtime executes it.
 | Forks | JVM processes | fresh processes | fresh Node.js processes | fresh Node.js processes |
 | Process containment | JMH | process groups (POSIX), job objects (Windows) | process groups (POSIX), best effort on Windows | as JS |
 | Collection requests (`-gc`) | yes | yes | needs `--expose-gc` | needs `--expose-gc` |
-| Profilers (`-prof`) | yes | no | no | no |
+| Profilers (`-prof`) | yes | [`gc`](#profilers) | [`gc`](#profilers) | [`gc`](#profilers) |
+
+## Profilers
+
+On the JVM with sbt, upstream JMH provides all of its profilers. Elsewhere, and on the JVM with `microbench.run`,
+SMH implements the following with JMH's names, options and result labels; `-lprof` lists them with the reason a
+profiler cannot run on the current platform.
+
+| Profiler | Results | JVM (`microbench.run`) | Native | JS / Wasm |
+| --- | --- | --- | --- | --- |
+| `gc` | `gc.alloc.rate` (MB/sec), `gc.alloc.rate.norm` (B/op), `gc.count`, `gc.time` | per-thread allocation counters and collector MXBeans | the same MXBeans; allocation needs GC metrics, on by default (`GarbageCollectorConfig.withMetricsEnabled`); no `gc.count` with the `none` GC | V8 heap statistics and `v8.GCProfiler`; on JS, typed array contents outside the V8 heap, such as `Array[Byte]` data, are not counted |
+
+Profiler results are secondary results and appear in every result format. As in JMH, `gc.alloc.rate.norm` counts
+everything the benchmark and the harness allocate from iteration setup to iteration teardown, divided by all
+operations of the iteration.
 
 ## API
 
@@ -49,7 +63,7 @@ tool knows which classes a compilation contains.
 
 On the JVM, forks use JMH's compiler blackholes when the JVM supports them, apply `@CompilerControl` and
 `@Fork(jvmArgs, jvmArgsAppend, jvmArgsPrepend)` as HotSpot options, and accept `-jvm`, `-jvmArgs`,
-`-jvmArgsAppend` and `-jvmArgsPrepend`. Upstream JMH remains the reference on the JVM: it has profilers and more
+`-jvmArgsAppend` and `-jvmArgsPrepend`. Upstream JMH remains the reference on the JVM: it has more profilers and more
 JVM-specific measures against false sharing and loop optimizations. With sbt, the JVM keeps using upstream JMH.
 
 Scala.js benchmarks started with plain `node`, as scala-cli does, start the Node.js host themselves from a temporary

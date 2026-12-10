@@ -4,13 +4,35 @@ inputs:
   native:
     description: Install Native build dependencies
     default: 'false'
+  apps:
+    description: Coursier applications to install, such as scalafmt
+    default: ''
 runs:
   using: composite
   steps:
     - uses: coursier/setup-action@v3
       with:
         jvm: temurin:25
-        apps: scalafmt
+        apps: ${{ inputs.apps }}
+    # setup-sbt runs `unzip -o <zip> -d <dir>`, which some Windows images lack; Windows' own tar reads zip files.
+    - name: Provide unzip on Windows
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        if ! command -v unzip >/dev/null; then
+          bin="$(cygpath -u "$RUNNER_TEMP")/unzip-bin"
+          mkdir -p "$bin"
+          cat > "$bin/unzip" <<'SCRIPT'
+        #!/usr/bin/env bash
+        dir=.
+        while [ $# -gt 0 ]; do
+          case "$1" in -o) shift ;; -d) dir=$2; shift 2 ;; *) zip=$1; shift ;; esac
+        done
+        mkdir -p "$dir" && /c/Windows/System32/tar.exe -xf "$zip" -C "$dir"
+        SCRIPT
+          chmod +x "$bin/unzip"
+          cygpath -w "$bin" >> "$GITHUB_PATH"
+        fi
     - uses: sbt/setup-sbt@v1.5.14
     - uses: coursier/cache-action@v8
 

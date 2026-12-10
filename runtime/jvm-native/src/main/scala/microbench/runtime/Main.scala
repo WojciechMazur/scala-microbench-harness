@@ -23,7 +23,8 @@ import java.io.{
   DataInputStream,
   DataOutputStream,
   FileInputStream,
-  FileOutputStream
+  FileOutputStream,
+  IOException
 }
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -31,6 +32,7 @@ import java.util.Properties
 import java.util.concurrent.TimeUnit
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.results.AggregationPolicy
 
 object Main:
 
@@ -185,9 +187,12 @@ object Main:
         val deadline = new ForkDeadline(System.nanoTime(), math.max(ForkProgress.startupNanos, config.timeoutNanos))
         try
           while !process.waitFor(50, TimeUnit.MILLISECONDS) do
-            if Files.exists(progress) then
-              val text = new String(Files.readAllBytes(progress), StandardCharsets.UTF_8)
-              deadline.receive(text, System.nanoTime())
+            // The fork may be writing it; the next poll reads it.
+            try
+              if Files.exists(progress) then
+                val text = new String(Files.readAllBytes(progress), StandardCharsets.UTF_8)
+                deadline.receive(text, System.nanoTime())
+            catch case _: IOException => ()
             if deadline.expired(System.nanoTime()) then
               throw new java.util.concurrent.TimeoutException(
                 s"Benchmark fork timed out: ${descriptor.name}"
@@ -311,10 +316,19 @@ object Main:
     val parameters = trial.parameters
     var sequence = 0L
     val progress: (Int, Long) => Unit = (_, budget) =>
-      Files.write(
-        Paths.get(args(3)),
-        ForkProgress.message(sequence, math.max(1L, budget)).getBytes(StandardCharsets.UTF_8)
-      )
+      val message = ForkProgress.message(sequence, math.max(1L, budget)).getBytes(StandardCharsets.UTF_8)
+      // On Windows, the write fails while the parent reads the file.
+      var attempt = 0
+      while
+        try
+          Files.write(Paths.get(args(3)), message)
+          false
+        catch
+          case _: IOException if attempt < 100 =>
+            attempt += 1
+            Thread.sleep(1)
+            true
+      do ()
       sequence += 1
     val warmups = Vector.tabulate(p.getProperty("bulk.count", "0").toInt)(i => readEntry(p, s"bulk.$i.")._2)
     val observer: RunObserver =
@@ -368,7 +382,7 @@ object Main:
       new BufferedOutputStream(new FileOutputStream(path.toFile))
     )
     try
-      out.writeInt(0x4e4a4d34); out.writeInt(results.size)
+      out.writeInt(0x4e4a4d35); out.writeInt(results.size)
       results.foreach { iteration =>
         out.writeDouble(iteration.score)
         out.writeBoolean(iteration.trial.nonEmpty)
@@ -391,8 +405,14 @@ object Main:
             out.writeUTF(counter.name); out.writeUTF(counter.kind); out.writeDouble(counter.value)
           }
         }
+        out.writeInt(iteration.profiles.size)
+        iteration.profiles.foreach { profile =>
+          out.writeUTF(profile.label); out.writeUTF(profile.unit); out.writeDouble(profile.value)
+          out.writeUTF(profile.policy.name())
+        }
       }
     finally out.close()
+    end try
 
   end writeResults
 
@@ -404,7 +424,7 @@ object Main:
       val n = in.readInt();
       require(n >= 0 && n <= limit, "Invalid worker result length"); n
     try
-      require(in.readInt() == 0x4e4a4d34, "Incompatible worker protocol")
+      require(in.readInt() == 0x4e4a4d35, "Incompatible worker protocol")
       val result = Vector.fill(count(1000000)) {
         val score = in.readDouble()
         val trial =
@@ -425,11 +445,20 @@ object Main:
           }
           RawResult(operations, elapsed, samples, auxiliary, allInvocations)
         }
-        IterationResult(score, workers, trial)
+        val profiles = Vector.fill(count(100000)) {
+          ProfilerResult(
+            label = in.readUTF(),
+            unit = in.readUTF(),
+            value = in.readDouble(),
+            policy = AggregationPolicy.valueOf(in.readUTF())
+          )
+        }
+        IterationResult(score, workers, trial, profiles)
       }
       require(in.read() == -1, "Trailing worker protocol data")
       result
     finally in.close()
+    end try
 
   end readResults
 

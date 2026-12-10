@@ -1,5 +1,6 @@
 import _root_.microbench.sbtplugin.MicrobenchPlugin.autoImport.*
 import BuildSettings.*
+import com.jsuereth.sbtpgp.PgpKeys.publishSigned
 import ScriptedPlugin.autoImport.*
 import pl.project13.scala.sbt.JmhPlugin
 import sbt.{*, given}
@@ -8,6 +9,16 @@ import sbtbuildinfo.BuildInfoPlugin
 organization := projectOrganization
 // sbt-ci-release (sbt-dynver) derives the version from the git tag: v1.0.1 publishes 1.0.1.
 ThisBuild / isSnapshot := (ThisBuild / version).value.endsWith("-SNAPSHOT")
+ThisBuild / resolvers += Resolver.sonatypeCentralSnapshots
+
+// Users can't resolve a Scala Native snapshot, so refuse to publish against one.
+lazy val releasableDependencies = taskKey[Unit]("Fail when a dependency of the published artifacts is a snapshot")
+releasableDependencies := {
+  if scalaNativeVersion.endsWith("-SNAPSHOT") then
+    sys.error(s"Scala Native $scalaNativeVersion is a snapshot: release it, or use a release, before publishing")
+}
+publish := publish.dependsOn(releasableDependencies).value
+publishSigned := publishSigned.dependsOn(releasableDependencies).value
 description := projectDescription
 versionScheme := Some("semver-spec")
 scalaVersion := libraryScalaVersion
@@ -135,12 +146,14 @@ lazy val sbtPlugin = project
     scalaVersion := sbtScalaVersion,
     crossScalaVersions := Seq(sbtScalaVersion),
     pluginCrossBuild / sbtVersion := "2.1.1",
-    addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.13"),
+    addSbtPlugin("org.scala-native" % "sbt-scala-native" % scalaNativeVersion),
     addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0"),
     addSbtPlugin("pl.project13.scala" % "sbt-jmh" % "0.4.8"),
     scriptedBufferLog := false,
     scriptedLaunchOpts ++= Seq(
       "-Xmx1024m",
+      // The Scala Native 0.5.14 snapshot's optimizer recurses past the default stack on Windows.
+      "-Xss8m",
       "-Dstdout.encoding=UTF-8",
       "-Dstderr.encoding=UTF-8",
       "-Dplugin.version=" + version.value,
@@ -149,7 +162,11 @@ lazy val sbtPlugin = project
       "-Dmicrobench.scripted.support=" +
         ((LocalRootProject / baseDirectory).value / "sbt-plugin/src/sbt-test-common").getAbsolutePath,
       "-Dmicrobench.test.sources=" +
-        ((LocalRootProject / baseDirectory).value / "sbt-plugin/src/sbt-test-sources/scala").getAbsolutePath
+        ((LocalRootProject / baseDirectory).value / "sbt-plugin/src/sbt-test-sources/scala").getAbsolutePath,
+      // Lets scripted builds resolve the Scala Native snapshot.
+      "-Dsbt.override.build.repos=true",
+      "-Dsbt.repository.config=" +
+        ((LocalRootProject / baseDirectory).value / "sbt-plugin/src/sbt-test-repositories").getAbsolutePath
     ),
     scriptedDependencies := {
       publishLocal.value
