@@ -141,7 +141,11 @@ object Platform:
         val measured = Host.gcProfileStop()
         GcProfiler.results(alloc, true, measured(0), measured(1).toLong, measured(2), allOperations, elapsed)
 
-  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory), new MemPoolProfiler(memoryPools))
+  def profilers: Vector[Profiler] = Vector(
+    new GcProfiler(gcMemory),
+    new MemPoolProfiler(memoryPools),
+    Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark")
+  )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */
   object memoryPools extends MemPoolProfiler.Pools:

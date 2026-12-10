@@ -25,5 +25,6 @@ import microbench.{run, suite}
     suite[AllocationFree],
     suite[AllocationBytes],
     suite[AllocationChurn],
-    suite[Footprint]
+    suite[Footprint],
+    suite[Pauses]
   )

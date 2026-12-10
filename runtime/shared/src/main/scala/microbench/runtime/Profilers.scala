@@ -137,6 +137,22 @@ object Profilers:
           .toVector
     sections.mkString("", "\n\n", "\n")
 
+  /** A JMH profiler that this platform cannot run, listed with the reason. */
+  def unavailable(profilerName: String, text: String, reason: String): Profiler = new Profiler:
+    def name: String = profilerName
+    def description: String = text
+    override def unsupported: Option[String] = Some(reason)
+    def session(options: Map[String, String], threads: Int): ProfilerSession =
+      throw new UnsupportedOperationException(reason)
+
+  def positiveOption(options: Map[String, String], key: String, default: Int): Int =
+    options.get(key).fold(default) { value =>
+      val number =
+        value.toIntOption.getOrElse(throw new IllegalArgumentException(s"Option $key expects a number, not $value"))
+      require(number > 0, s"Option $key must be positive, not $value")
+      number
+    }
+
   def booleanOption(options: Map[String, String], key: String, default: Boolean): Boolean =
     options.get(key).fold(default) { value =>
       require(value == "true" || value == "false", s"Option $key expects true or false, not $value")
