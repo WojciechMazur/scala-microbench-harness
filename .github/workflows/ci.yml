@@ -19,7 +19,7 @@ env:
 jobs:
   unit:
     name: Formatting, compilation and unit tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -55,7 +55,7 @@ jobs:
       matrix:
         # The release candidate is covered by the unit job's scripted run.
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             scala: 3.lts
           - os: macos-latest
             scala: 3.lts
@@ -100,9 +100,9 @@ jobs:
       matrix:
         include:
           - platform: native
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - platform: js
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - platform: native
             os: macos-15
           # One Windows run keeps job objects and the MSVC toolchain covered. windows-latest ships MSVC 14.52,
@@ -126,7 +126,7 @@ jobs:
 
   execution:
     name: Execution and failure parity (${{ matrix.platform }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -152,7 +152,7 @@ jobs:
   # Wasm shares the Scala.js runtime and host; only the linked code differs, which the integrity test inspects.
   integrity:
     name: Optimized measurement integrity (${{ matrix.platform }}, LTO ${{ matrix.lto || 'none' }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
