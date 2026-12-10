@@ -185,9 +185,10 @@ object ProfilerChecks:
     verifyPerfNormProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
-      val profiled = platforms.filter(Set("jvm", "native"))
-      val files = profiled.map(p => p -> root / "run" / p / "perfnorm.json") ++
-        Option.when(profiled.contains("jvm"))("smh-jvm" -> smhResult(root, "perfnorm.json"))
+      // Upstream JMH 1.37 probes perf with its default metrics, which fail where the PMU lacks topdown events, as on
+      // CI's virtual machines; SMH's JVM harness is checked instead.
+      val files = platforms.filter(Set("native")).map(p => p -> root / "run" / p / "perfnorm.json") ++
+        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "perfnorm.json"))
       for (platform, file) <- files do checkPerfNorm(platform, load("perfnorm", platform, file, log), log)
     },
     verifyStackProfiler := Def.uncached {
