@@ -1,4 +1,7 @@
+import java.nio.file.Files
+
 import scala.sys.process.*
+import scala.util.Using
 
 import sbt.{*, given}
 import sbt.Keys.*
@@ -91,15 +94,22 @@ object IntegrityChecks:
         assert(functions.nonEmpty, "No optimized benchmark LLVM functions retained")
         IO.write(evidence / "optimized-functions.ll", functions.mkString("\n\n"))
         val dumps = artifacts.filter(_.getName.endsWith(".hnir"))
-        dumps.foreach(path =>
-          IO.write(
-            evidence / path.getName,
-            IO.read(path)
-              .split("(?m)(?=^[^ %}][^\\n]*(?:def |class |module |trait |const |var ))")
-              .filter(block => block.linesIterator.nextOption().exists(_.contains("IntegrityBenchmark")))
-              .mkString("\n")
-          )
-        )
+        // Dumps of a whole program are large: keep the benchmark's definitions line by line.
+        val definition = "^[^ %}].*(?:def |class |module |trait |const |var ).*".r
+        dumps.foreach { path =>
+          Using.resources(
+            Files.newBufferedReader(path.toPath),
+            Files.newBufferedWriter((evidence / path.getName).toPath)
+          ) {
+            (in, out) =>
+              var keep = false
+              in.lines().forEach { line =>
+                if definition.matches(line) then keep = line.contains("IntegrityBenchmark")
+                if keep then
+                  out.write(line); out.newLine()
+              }
+          }
+        }
         val inspector =
           file(sys.props("microbench.scripted.support")).getParentFile / "test/integrity/inspect-native.mjs"
         assert(
