@@ -152,6 +152,8 @@ lazy val sbtPlugin = project
     scriptedBufferLog := false,
     scriptedLaunchOpts ++= Seq(
       "-Xmx1024m",
+      // The Scala Native 0.5.14 snapshot's optimizer recurses past the default stack on Windows.
+      "-Xss8m",
       "-Dstdout.encoding=UTF-8",
       "-Dstderr.encoding=UTF-8",
       "-Dplugin.version=" + version.value,
