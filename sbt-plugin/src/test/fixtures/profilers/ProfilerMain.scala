@@ -29,5 +29,6 @@ import microbench.{run, suite}
     suite[Pauses],
     suite[DeoptsUnstable],
     suite[DeoptsStable],
-    suite[Stacks]
+    suite[Stacks],
+    suite[Spin]
   )

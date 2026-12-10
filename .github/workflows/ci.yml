@@ -140,9 +140,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '25'
-      # -prof stack on Scala Native samples with perf.
+      # -prof stack on Scala Native and -prof perfnorm run perf.
       - name: Install perf
-        if: matrix.platform == 'native'
         run: |
           sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
           sudo sysctl -w kernel.perf_event_paranoid=1

@@ -65,7 +65,8 @@ trait ProcessPlatform:
   def profilers: Vector[Profiler] = Vector(
     new GcProfiler(gcMemory),
     new MemPoolProfiler(memoryPools),
-    new PausesProfiler(threadsUnsupported)
+    new PausesProfiler(threadsUnsupported),
+    PerfNormProfiler
   )
 
   /** Why profilers cannot run a thread beside the benchmark, or `None` when they can. */

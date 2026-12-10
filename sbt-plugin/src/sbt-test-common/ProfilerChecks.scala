@@ -8,6 +8,7 @@ object ProfilerChecks:
   val verifyPausesProfiler = taskKey[Unit]("Check -prof pauses against collections and sleeping benchmarks")
   val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
   val verifyStackProfiler = taskKey[Unit]("Check -prof stack against a known split of the work")
+  val verifyPerfNormProfiler = taskKey[Unit]("Check -prof perfnorm against the time and steps per operation")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -166,7 +167,29 @@ object ProfilerChecks:
     assert(hot + cold > 0, s"[$platform] neither method sampled:\n${section.mkString("\n")}")
     hot / (hot + cold)
 
+  /** CPU time per operation close to the measured time on one thread, and at least one instruction per step when the
+    * machine counts instructions, which virtual machines may not.
+    */
+  private def checkPerfNorm(platform: String, runs: Vector[Run], log: Logger): Unit =
+    val spin = runs.find(_.name == "Spin.spin").getOrElse(sys.error(s"[$platform] no Spin.spin"))
+    val clock = spin.score("task-clock").getOrElse(sys.error(s"[$platform] no task-clock"))
+    log.info(f"[$platform] task-clock $clock%.3f ms/op, measured ${spin.primary}%.3f ms/op")
+    // JIT compilers and collectors add CPU time on other threads.
+    assert(clock > spin.primary * 0.8 && clock < spin.primary * 2, s"[$platform] task-clock $clock ms/op")
+    spin.score("instructions").orElse(spin.score("instructions:u")).foreach { instructions =>
+      log.info(f"[$platform] $instructions%.0f instructions/op for 2^20 steps")
+      assert(instructions >= (1 << 20), s"[$platform] $instructions instructions/op")
+    }
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyPerfNormProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      val profiled = platforms.filter(Set("jvm", "native"))
+      val files = profiled.map(p => p -> root / "run" / p / "perfnorm.json") ++
+        Option.when(profiled.contains("jvm"))("smh-jvm" -> smhResult(root, "perfnorm.json"))
+      for (platform, file) <- files do checkPerfNorm(platform, load("perfnorm", platform, file, log), log)
+    },
     verifyStackProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log

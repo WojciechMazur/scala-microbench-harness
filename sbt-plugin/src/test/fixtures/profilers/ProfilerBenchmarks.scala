@@ -154,3 +154,23 @@ class Stacks:
     total
 
   @Benchmark def mixed(): Double = hotSpot(9000) + coldSpot(1000)
+
+/** Known answer for `-prof perfnorm`: about a millisecond of computation per operation on one thread, at least one
+  * instruction per step.
+  */
+@State(Scope.Thread)
+@BenchmarkMode(Array(Mode.AverageTime))
+@OutputTimeUnit(TimeUnit.MILLISECONDS)
+class Spin:
+  var seed: Double = 1.0
+
+  @Benchmark def spin(): Double =
+    var total = seed
+    var i = 0
+    while i < Spin.Steps do
+      total = math.sqrt(total + i)
+      i += 1
+    total
+
+object Spin:
+  final val Steps = 1 << 20

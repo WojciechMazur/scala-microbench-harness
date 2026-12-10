@@ -21,3 +21,8 @@
 > smh/run Stacks -prof stack -wi 2 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf text -rff stack.txt
 > failing wasm Jmh/run Stacks -prof stack -wi 0 -i 1 -r 10ms -f 1
 > verifyStackProfiler
+> linux on jvm,native Jmh/run Spin -prof perfnorm:events=task-clock,instructions -wi 1 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf json -rff perfnorm.json
+> linux smh/run Spin -prof perfnorm:events=task-clock,instructions -wi 1 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf json -rff perfnorm.json
+> linux verifyPerfNormProfiler
+> unlessLinux failing native Jmh/run Spin -prof perfnorm -wi 0 -i 1 -r 10ms -f 1
+> failing js,wasm Jmh/run Spin -prof perfnorm -wi 0 -i 1 -r 10ms -f 1
