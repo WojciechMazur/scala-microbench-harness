@@ -9,3 +9,7 @@
 > bench Jmh/run Footprint -prof mempool -gc true -wi 1 -i 3 -w 200ms -r 200ms -f 1 -foe true -rf json -rff mempool.json
 > smh/run Footprint -prof mempool -gc true -wi 1 -i 3 -w 200ms -r 200ms -f 1 -foe true -rf json -rff mempool.json
 > verifyMempoolProfiler
+> on jvm,native Jmh/run Pauses -prof pauses -wi 1 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf json -rff pauses.json
+> smh/run Pauses -prof pauses -wi 1 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf json -rff pauses.json
+> failing js,wasm Jmh/run AllocationFree -prof pauses -wi 0 -i 1 -r 10ms -f 1
+> verifyPausesProfiler

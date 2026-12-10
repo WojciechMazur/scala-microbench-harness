@@ -114,6 +114,9 @@ object Platform extends ProcessPlatform:
     "the garbage collector was built without metrics (GarbageCollectorConfig.withMetricsEnabled(false))"
   )
 
+  override protected def threadsUnsupported: Option[String] =
+    Option.when(!LinktimeInfo.isMultithreadingEnabled)("needs Scala Native multithreading")
+
   override protected def collectionUnsupported: Option[String] = Option.when(
     LinktimeInfo.garbageCollector == "none"
   )("the none garbage collector never collects")
