@@ -54,13 +54,18 @@ class ProfilerTest:
     val path = Files.createTempFile("benchmark-profiles", ".bin")
     try
       val results = Vector(
-        iteration(ProfilerResult("gc.count", 2, "counts", Sum), ProfilerResult("λ", Double.NaN, "B/op", Max))
+        iteration(
+          ProfilerResult("gc.count", 2, "counts", Sum),
+          ProfilerResult("λ", Double.NaN, "B/op", Max),
+          ProfilerResult("stack", 3, "samples", Sum, "RUNNABLE\na.B.c")
+        )
       )
       Main.writeResults(path, results)
       val read = Main.readResults(path)
       assertEquals(results.head.profiles.map(_.label), read.head.profiles.map(_.label))
       assertTrue(read.head.profiles(1).value.isNaN)
       assertEquals(results.head.profiles.head, read.head.profiles.head)
+      assertEquals(results.head.profiles(2), read.head.profiles(2))
     finally Files.deleteIfExists(path)
 
   @Test def secondaryResultsAggregateAsJmhScalarResults(): Unit =
@@ -135,5 +140,25 @@ class ProfilerTest:
     )
     assertTrue(results.forall(r => r.unit == "KiB" && r.policy == Max))
     assertTrue(Profilers.listing.contains("mempool: Memory pool"))
+
+  @Test def stackProfilesAreSummedAndReportedAsText(): Unit =
+    val d = Descriptor.of(0, AllocatingSuite.metadata()(0))
+    def stack(count: Double, detail: String) = ProfilerResult("stack", count, "samples", Sum, detail)
+    val forks = Vector(
+      Vector(iteration(stack(6, "RUNNABLE\nhot"), stack(1, "RUNNABLE\ncold"))),
+      Vector(iteration(stack(3, "RUNNABLE\nhot"), stack(1, "RUNNABLE\ncold"), stack(1, "WAITING\npark")))
+    )
+    val run = RunResult(d, Mode.AverageTime, d.configuration, Map.empty, forks, ClockCalibration(1, 1))
+    // Text profiles are not scalar secondary results.
+    assertTrue(run.secondaryResults.isEmpty)
+    assertEquals(
+      Vector("stack" -> Vector("RUNNABLE\nhot" -> 9.0, "RUNNABLE\ncold" -> 2.0, "WAITING\npark" -> 1.0)),
+      run.profileDetails
+    )
+    val report = ProfileReport.renderAll(Vector(run))
+    assertTrue(report, report.contains("12 samples, 3 distinct entries"))
+    assertTrue(report, report.contains(" 91.7%         RUNNABLE"))
+    assertTrue(report, report.contains(" 75.0%  81.8% hot"))
+    assertTrue(report, report.contains("....[Thread state: WAITING]"))
 
 end ProfilerTest
