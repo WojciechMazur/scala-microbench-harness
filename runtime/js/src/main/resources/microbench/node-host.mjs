@@ -19,6 +19,8 @@
 // with both JavaScript and WebAssembly modules. No exported Scala methods needed.
 import fs from 'node:fs';
 import v8 from 'node:v8';
+import inspector from 'node:inspector';
+import { SourceMap } from 'node:module';
 import { ProgressDeadline } from './progress-deadline.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -99,6 +101,45 @@ if (argv[0] === '--supervise') {
     cpu: os.cpus()[0]?.model ?? 'unknown', nodeOptions: JSON.stringify(process.execArgv) };
   let consumed;
   let gcProfile;
+  // Linked code and source maps, by URL, to name the anonymous functions Scala.js emits for methods.
+  const linkedSources = new Map();
+  const linkedSource = url => {
+    let entry = linkedSources.get(url);
+    if (entry === undefined) {
+      entry = { lines: [], map: undefined };
+      if (url.startsWith('file:')) {
+        const file = fileURLToPath(url);
+        try { entry.lines = fs.readFileSync(file, 'utf8').split('\n'); } catch { /* unnamed frames */ }
+        try { entry.map = new SourceMap(JSON.parse(fs.readFileSync(file + '.map', 'utf8'))); } catch { /* no map */ }
+      }
+      linkedSources.set(url, entry);
+    }
+    return entry;
+  };
+  // `$c_Lpkg_Class.prototype.method__I__D = (function` is `pkg.Class.method`; minified names are not decoded.
+  const decodeName = (owner, member) => {
+    const name = member.replace(/__.*$/, '').replace(/\$und/g, '_');
+    const type = owner?.match(/^\$[a-z]_L(.+)$/)?.[1].replace(/_/g, '.').replace(/\$und/g, '_');
+    return type ? type + '.' + name : name;
+  };
+  const describeFrame = frame => {
+    let name = frame.functionName;
+    let location = frame.url ? path.basename(frame.url) + ':' + (frame.lineNumber + 1) : '';
+    if (frame.url) {
+      const source = linkedSource(frame.url);
+      if (!name) {
+        const prefix = (source.lines[frame.lineNumber] ?? '').slice(0, frame.columnNumber);
+        const member = prefix.match(/(?:([\w$]+)\.prototype\.)?([\w$]+)\s*=\s*\(?\s*(?:function\s*)?$/);
+        if (member && member[2].includes('__')) name = decodeName(member[1], member[2]);
+        else if (member && /^\$[a-z]_L/.test(member[2])) name = decodeName(undefined, member[2].replace(/^\$[a-z]_L/, ''));
+      }
+      const original = source.map?.findEntry(frame.lineNumber, frame.columnNumber);
+      if (original?.originalSource) location = path.basename(original.originalSource) + ':' + (original.originalLine + 1);
+    }
+    return (name || '(anonymous)') + (location ? ' (' + location + ')' : '');
+  };
+  let inspectorSession;
+  let cpuProfileOffset;
   // One v8.GCProfiler per iteration, shared by -prof gc and -prof mempool; stopped by the first to finish.
   let gcTrace;
   const gcTraceStart = () => {
@@ -177,6 +218,63 @@ if (argv[0] === '--supervise') {
     },
     // -prof comp: V8 flags, such as tracing, can change while the process runs.
     v8Flags(flags) { v8.setFlagsFromString(flags); },
+    // -prof stack: V8's sampling CPU profiler.
+    cpuProfileStart(intervalMicros) {
+      if (inspectorSession === undefined) {
+        inspectorSession = new inspector.Session();
+        inspectorSession.connect();
+        inspectorSession.post('Profiler.enable');
+      }
+      inspectorSession.post('Profiler.setSamplingInterval', { interval: intervalMicros });
+      const before = process.hrtime.bigint();
+      let started;
+      inspectorSession.post('Profiler.start', () => { started = process.hrtime.bigint(); });
+      // The profile clock is V8's: the offset to hrtime is fixed, taken at the start.
+      cpuProfileOffset = Number((before + (started ?? before)) / 2n / 1000n);
+    },
+    // Microseconds on the hrtime clock, for iteration boundaries.
+    cpuProfileClock() { return Number(process.hrtime.bigint() / 1000n); },
+    // Flattened [iteration, stack, samples, ...] for samples within the given [start, end) intervals of iterations.
+    // Each stack is the state and up to `lines` frames, top first, one per line.
+    cpuProfileStop(lines, intervals) {
+      let profile;
+      inspectorSession.post('Profiler.stop', (error, reply) => { if (error) throw error; profile = reply.profile; });
+      const toHrtime = profile.startTime - cpuProfileOffset;
+      const nodes = new Map(profile.nodes.map(node => [node.id, node]));
+      const parents = new Map();
+      for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
+      // Samples are in time order: one pass over the intervals. Stacks are described once per profile node.
+      const stacks = new Map();
+      const stackOf = id => {
+        let key = stacks.get(id);
+        if (key === undefined) {
+          const frames = [];
+          for (let current = id; current !== undefined && frames.length < lines; current = parents.get(current)) {
+            const frame = nodes.get(current).callFrame;
+            if (frame.functionName === '(root)') break;
+            frames.push(describeFrame(frame));
+          }
+          key = 'RUNNABLE\n' + frames.join('\n');
+          stacks.set(id, key);
+        }
+        return key;
+      };
+      const counts = new Map();
+      let time = profile.startTime;
+      let interval = 0;
+      for (let index = 0; index < profile.samples.length; index++) {
+        time += profile.timeDeltas[index];
+        const at = time - toHrtime;
+        while (interval < intervals.length && at >= intervals[interval + 1]) interval += 2;
+        if (interval >= intervals.length || at < intervals[interval]) continue;
+        const key = interval / 2 + '\0' + stackOf(profile.samples[index]);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return [...counts].flatMap(([key, count]) => {
+        const split = key.indexOf('\0');
+        return [Number(key.slice(0, split)), key.slice(split + 1), count];
+      });
+    },
     sleep(milliseconds) {
       if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
     },

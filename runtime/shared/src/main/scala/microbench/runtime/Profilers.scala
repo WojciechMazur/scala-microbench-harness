@@ -22,7 +22,13 @@ import java.util.Arrays
 import org.openjdk.jmh.results.AggregationPolicy
 
 /** A profiler's result for one iteration, as JMH's `ScalarResult`. */
-final case class ProfilerResult(label: String, value: Double, unit: String, policy: AggregationPolicy)
+final case class ProfilerResult(
+    label: String,
+    value: Double,
+    unit: String,
+    policy: AggregationPolicy,
+    detail: String = ""
+)
 
 /** A profiler attached to one trial. Iteration hooks run on the coordinator, worker hooks on each worker. */
 trait ProfilerSession:
