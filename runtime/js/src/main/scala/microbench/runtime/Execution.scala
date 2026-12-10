@@ -63,10 +63,12 @@ object Execution extends MeasurementMath:
     var measurementStart = if c.warmupIterations == 0 then trialStart else 0L
     var warmupOperations = 0L
     var measurementOperations = 0L
+    val profilers = Profilers.sessions(c.profilers, 1)
     val observing = observer ne TrialObserver.Disabled
     def before(iteration: Int): Unit = if observing then TrialObserver.before(observer, c, iteration)
-    def after(iteration: Int, raw: RawResult): Unit =
-      if observing then TrialObserver.after(observer, mode, c, iteration, Vector(raw))
+    def after(iteration: Int, raw: RawResult, profiles: Vector[ProfilerResult]): Unit =
+      if observing then TrialObserver.after(observer, mode, c, iteration, Vector(raw), profiles)
+    var lastProfiles = Vector.empty[ProfilerResult]
     before(0)
     if c.doGC then Platform.requestGC()
     val firstControl = new IterationControl(
@@ -126,7 +128,10 @@ object Execution extends MeasurementMath:
         if !c.synchIterations && mode != Mode.SingleShotTime && iteration > 0 then startDeadline(control, duration)
         val active = scala.collection.mutable.ArrayBuffer.empty[Int]
         var raw: RawResult = null
+        var profiles = Vector.empty[ProfilerResult]
+        var allOperations = 0L
         try
+          profilers.foreach(_.iterationStart(!warmup))
           definitions.foreach { state => env.fixture(state.id, 1, true); active += state.id }
           suite.resetAuxiliary(d.index, env)
           val start = System.nanoTime()
@@ -140,16 +145,19 @@ object Execution extends MeasurementMath:
             "No measurable work or invalid clock interval"
           )
           active.reverseIterator.foreach(id => env.fixture(id, 1, false))
+          allOperations = operations(mode, c, Vector(raw), batch, all = true)
+          profiles = profilers.flatMap(_.iterationStop(allOperations))
         catch case t: Throwable => failure = t
         if failure == null then
           lastRaw = raw
           val captured =
             if iteration != c.warmupIterations + c.measurementIterations - 1 then d.capture(suite, env, raw) else raw
-          if warmup then warmupOperations += operations(mode, c, Vector(raw), batch, all = true)
+          if warmup then warmupOperations += allOperations
           else
-            measurementOperations += operations(mode, c, Vector(raw), batch, all = true)
-            measured += IterationResult(aggregate(mode, c, Vector(raw)), Vector(captured))
-          if iteration != c.warmupIterations + c.measurementIterations - 1 then after(iteration, captured)
+            measurementOperations += allOperations
+            measured += IterationResult(aggregate(mode, c, Vector(raw)), Vector(captured), profiles = profiles)
+          lastProfiles = profiles
+          if iteration != c.warmupIterations + c.measurementIterations - 1 then after(iteration, captured, profiles)
         iteration += 1
       end while
       // As in JMH's generated epilogue, a user failure skips later user fixtures.
@@ -157,6 +165,7 @@ object Execution extends MeasurementMath:
       if failure == null then initialized.reverseIterator.foreach(id => env.fixture(id, 0, false))
     catch case t: Throwable => failure = t
     end try
+    val collected = Profilers.finish(profilers, c.warmupIterations, measured.result())
     var lastCaptured: RawResult = null
     if failure == null then
       try if lastRaw != null then lastCaptured = d.capture(suite, env, lastRaw)
@@ -166,8 +175,7 @@ object Execution extends MeasurementMath:
         val prefix = measured.result().take(math.max(0, activeIteration - c.warmupIterations))
         failure.addSuppressed(new CompletedIterations(prefix.map(_.copy(trial = None))))
       throw failure
-    if lastCaptured != null then after(c.warmupIterations + c.measurementIterations - 1, lastCaptured)
-    val collected = measured.result()
+    if lastCaptured != null then after(c.warmupIterations + c.measurementIterations - 1, lastCaptured, lastProfiles)
     val finalized = if collected.nonEmpty && d.counters.nonEmpty then
       val last = collected.last
       collected.updated(collected.size - 1, last.copy(workers = Vector(lastCaptured)))

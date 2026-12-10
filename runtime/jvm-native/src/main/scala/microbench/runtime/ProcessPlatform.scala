@@ -17,9 +17,11 @@
  */
 package microbench.runtime
 
+import java.lang.management.ManagementFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 
+import com.sun.management.ThreadMXBean
 import org.openjdk.jmh.annotations.Mode
 
 trait ProcessPlatform:
@@ -56,6 +58,44 @@ trait ProcessPlatform:
 
   /** JVM identity reported in JMH's result fields; `None` outside the JVM. */
   def jvmInfo: Option[JvmInfo] = None
+
+  /** Profilers available with `-prof`, including those this platform cannot run. */
+  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory))
+
+  /** Why allocated bytes per thread cannot be measured, when the thread MXBean does not support it. */
+  protected def allocationUnsupportedReason: String = "this runtime does not measure allocated memory per thread"
+
+  /** Why collections cannot be counted, or `None` when they can. */
+  protected def collectionUnsupported: Option[String] = None
+
+  private lazy val threads: Option[ThreadMXBean] =
+    ManagementFactory.getThreadMXBean() match
+      case bean: ThreadMXBean if bean.isThreadAllocatedMemorySupported() =>
+        if !bean.isThreadAllocatedMemoryEnabled() then bean.setThreadAllocatedMemoryEnabled(true)
+        Some(bean)
+      case _ => None
+
+  private lazy val collectors = ManagementFactory.getGarbageCollectorMXBeans()
+
+  /** [[GcProfiler]] through the thread and garbage collector MXBeans. */
+  object gcMemory extends GcProfiler.ThreadCounters:
+    def description: String = "GC profiling via standard MBeans"
+    def allocationUnsupported: Option[String] = Option.when(threads.isEmpty)(allocationUnsupportedReason)
+    def collectionUnsupported: Option[String] = ProcessPlatform.this.collectionUnsupported
+    def threadAllocatedBytes(): Long = threads.get.getCurrentThreadAllocatedBytes()
+
+    def collections(): (Long, Long) =
+      var count = 0L
+      var time = 0L
+      val beans = collectors.iterator()
+      while beans.hasNext do
+        val bean = beans.next()
+        val c = bean.getCollectionCount()
+        val t = bean.getCollectionTime()
+        // A collector reports -1 when it does not support the value.
+        if c > 0 then count += c
+        if t > 0 then time += t
+      (count, time)
 
   /** Build settings that make measurements unrepresentative, reported once per run. */
   def buildWarnings: Seq[String] = Nil

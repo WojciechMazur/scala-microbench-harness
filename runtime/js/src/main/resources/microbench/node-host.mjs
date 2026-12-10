@@ -18,6 +18,7 @@
 // Host services are deliberately external to the Scala.js optimizer and work
 // with both JavaScript and WebAssembly modules. No exported Scala methods needed.
 import fs from 'node:fs';
+import v8 from 'node:v8';
 import { ProgressDeadline } from './progress-deadline.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,6 +98,7 @@ if (argv[0] === '--supervise') {
   const metadata = { os: os.platform(), arch: process.arch, engine: 'V8', engineVersion: process.versions.v8, osRelease: os.release(),
     cpu: os.cpus()[0]?.model ?? 'unknown', nodeOptions: JSON.stringify(process.execArgv) };
   let consumed;
+  let gcProfile;
   let forkEvents = [];
   let userOutput = [];
   const userFiles = ['user-stdout.bin', 'user-stderr.bin', 'framework.bin'];
@@ -125,6 +127,27 @@ if (argv[0] === '--supervise') {
     requestGC() {
       if (typeof globalThis.gc !== 'function') throw new Error('Host collection is unavailable; start Node.js with --expose-gc');
       globalThis.gc();
+    },
+    // -prof gc: `total_allocated_bytes` on newer V8, else heap growth plus what collections freed.
+    get gcProfileExact() { return 'total_allocated_bytes' in v8.getHeapStatistics(); },
+    gcProfileStart() {
+      const heap = v8.getHeapStatistics();
+      gcProfile = { profiler: new v8.GCProfiler(), used: heap.used_heap_size, allocated: heap.total_allocated_bytes };
+      gcProfile.profiler.start();
+    },
+    // [allocated bytes, collections, collection time in milliseconds]
+    gcProfileStop() {
+      const heap = v8.getHeapStatistics();
+      const { statistics } = gcProfile.profiler.stop();
+      let freed = 0, cost = 0;
+      for (const entry of statistics) {
+        freed += entry.beforeGC.heapStatistics.usedHeapSize - entry.afterGC.heapStatistics.usedHeapSize;
+        cost += entry.cost;
+      }
+      const allocated = gcProfile.allocated === undefined
+        ? heap.used_heap_size - gcProfile.used + freed : heap.total_allocated_bytes - gcProfile.allocated;
+      gcProfile = undefined;
+      return [allocated, statistics.length, cost / 1000];
     },
     sleep(milliseconds) {
       if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
