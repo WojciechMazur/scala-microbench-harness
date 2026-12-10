@@ -78,7 +78,9 @@ object Execution extends MeasurementMath:
     val shared = mutable.Map.empty[(Int, Int), StateSlot]
     val results = new Array[RawResult](c.threads)
     val iterations = c.warmupIterations + c.measurementIterations
+    val profilers = Profilers.sessions(c.profilers, c.threads)
     val observing = observer ne TrialObserver.Disabled
+    val profiling = profilers.nonEmpty
     // Observer code must not consume workers' timed barrier budgets. Only the coordinator runs it.
     val observerGates =
       if observing then
@@ -86,8 +88,9 @@ object Execution extends MeasurementMath:
       else Vector.empty
     def before(iteration: Int): Unit =
       if observing then interruptible(TrialObserver.before(observer, c, iteration))
-    def after(iteration: Int, raw: Vector[RawResult]): Unit =
-      if observing then interruptible(TrialObserver.after(observer, mode, c, iteration, raw))
+    def after(iteration: Int, raw: Vector[RawResult], profiles: Vector[ProfilerResult]): Unit =
+      if observing then interruptible(TrialObserver.after(observer, mode, c, iteration, raw, profiles))
+    var lastProfiles = Vector.empty[ProfilerResult]
     def abort(t: Throwable): Unit =
       error.compareAndSet(null, t)
       val control = current.get()
@@ -166,6 +169,7 @@ object Execution extends MeasurementMath:
                   else benchmarkParams.getMeasurement()
                 val control = current.get()
                 env.notifyControl = control.notifyControl
+                if profiling then profilers.foreach(_.workerStart(index))
                 // JMH rendezvous before iteration setup, including unsynchronized iterations.
                 interruptible(preSetup.await(c.timeoutNanos, TimeUnit.NANOSECONDS))
                 definitions.foreach(state => env.fixture(state.id, 1, true))
@@ -177,6 +181,7 @@ object Execution extends MeasurementMath:
                   if error.get() != null then control.failure = error.get()
                 waitPhase() // no iteration teardown while another worker measures
                 definitions.reverse.foreach(state => env.fixture(state.id, 1, false))
+                if profiling then profilers.foreach(_.workerStop(index))
                 // Last-iteration getters run once, after trial teardown.
                 if iteration != iterations - 1 then results(index) = d.capture(suite, env, results(index))
                 waitPhase()
@@ -221,6 +226,7 @@ object Execution extends MeasurementMath:
         val control = if iteration == 0 then firstControl else newControl(warmup)
         if mode == Mode.SingleShotTime then control.notifyControl.stopMeasurement = true
         current.set(control)
+        profilers.foreach(_.iterationStart(!warmup))
         waitPhase() // release iteration fixtures after collection
         if c.synchIterations then
           if !interruptible(control.ready.await(c.timeoutNanos, TimeUnit.NANOSECONDS)) then
@@ -242,8 +248,10 @@ object Execution extends MeasurementMath:
         waitPhase()
         waitPhase()
         val observed = results.toVector
-        if warmup then warmupOperations += operations(mode, c, observed, batch, all = true)
-        else measurementOperations += operations(mode, c, observed, batch, all = true)
+        val allOperations = operations(mode, c, observed, batch, all = true)
+        val profiles = profilers.flatMap(_.iterationStop(allOperations))
+        if warmup then warmupOperations += allOperations
+        else measurementOperations += allOperations
         if !warmup then
           val raw = observed
           require(
@@ -253,8 +261,9 @@ object Execution extends MeasurementMath:
             ),
             "No measurable work or invalid clock interval"
           )
-          measured += IterationResult(aggregate(mode, c, raw), raw)
-        if iteration != iterations - 1 then after(iteration, observed)
+          measured += IterationResult(aggregate(mode, c, raw), raw, profiles = profiles)
+        lastProfiles = profiles
+        if iteration != iterations - 1 then after(iteration, observed, profiles)
         iteration += 1
       end while
     catch case t: Throwable => abort(t)
@@ -284,15 +293,15 @@ object Execution extends MeasurementMath:
         abort(failure)
       if callerInterrupted then coordinator.interrupt()
     end try
+    val collected = Profilers.finish(profilers, c.warmupIterations, measured.result())
     if error.get() != null then
       if retainCompletedOnFailure then
         val prefix = measured.result().take(math.max(0, activeIteration - c.warmupIterations))
         error.get().addSuppressed(new CompletedIterations(prefix.map(_.copy(trial = None))))
       throw error.get()
     // Workers have completed trial teardown and the final auxiliary getters before this event.
-    try after(iterations - 1, results.toVector)
+    try after(iterations - 1, results.toVector, lastProfiles)
     finally if callerInterrupted then coordinator.interrupt()
-    val collected = measured.result()
     val finalized =
       if collected.nonEmpty && d.counters.nonEmpty then
         collected.updated(collected.size - 1, collected.last.copy(workers = results.toVector))

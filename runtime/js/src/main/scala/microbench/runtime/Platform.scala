@@ -22,6 +22,7 @@ import scala.scalajs.js.annotation.JSGlobal
 import scala.scalajs.js.typedarray.*
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.results.AggregationPolicy
 
 /** One JS event loop owns the benchmark; duration checks must run on that loop. */
 class ControlFields:
@@ -60,6 +61,9 @@ private[runtime] object Host extends js.Object:
   val runtimeVersion: String = js.native
   val gcAvailable: Boolean = js.native
   def requestGC(): Unit = js.native
+  val gcProfileExact: Boolean = js.native
+  def gcProfileStart(): Unit = js.native
+  def gcProfileStop(): js.Array[Double] = js.native
   def stringify(value: js.Any): String = js.native
   def parse(text: String): js.Dynamic = js.native
   def write(path: String, text: String): Unit = js.native
@@ -111,6 +115,32 @@ object Platform:
   def metadataSection: String = "javascript"
   def runtimeVersion: String = Host.runtimeVersion
   def processorCount: Int = 1
+
+  object gcMemory extends GcProfiler.Memory:
+
+    def description: String =
+      if Host.gcProfileExact then "GC profiling via V8 heap statistics and v8.GCProfiler"
+      else "GC profiling via v8.GCProfiler; allocation estimated from heap usage and collected bytes"
+
+    def allocationUnsupported: Option[String] = None
+    def collectionUnsupported: Option[String] = None
+
+    override def warnings: Vector[String] = Vector(
+      "typed array contents outside the V8 heap, such as Array[Byte] data, are not counted as allocation"
+    )
+
+    /** One thread: the host measures the whole iteration at once. */
+    def session(alloc: Boolean, threads: Int): ProfilerSession = new ProfilerSession:
+      private var startNanos = 0L
+      override def iterationStart(measurement: Boolean): Unit =
+        Host.gcProfileStart(); startNanos = System.nanoTime()
+      def iterationStop(allOperations: Long): Vector[ProfilerResult] =
+        val elapsed = System.nanoTime() - startNanos
+        val measured = Host.gcProfileStop()
+        GcProfiler.results(alloc, true, measured(0), measured(1).toLong, measured(2), allOperations, elapsed)
+
+  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory))
+
   def requestGC(): Unit = Host.requestGC()
 
   def validate(config: Configuration): Unit =
@@ -337,6 +367,14 @@ object Platform:
               js.Array(value.toString, count.toString)
             }*)
           )
+        }*),
+        profiles = js.Array(iteration.profiles.map { profile =>
+          js.Dynamic.literal(
+            label = profile.label,
+            unit = profile.unit,
+            value = profile.value.toString,
+            policy = profile.policy.name()
+          )
         }*)
       )
     }*))
@@ -387,7 +425,15 @@ object Platform:
           metadata.measurementOps.asInstanceOf[String].toLong
         )
       }
-      IterationResult(score, workers, trial)
+      val profiles = iteration.profiles.asInstanceOf[js.Array[js.Dynamic]].toVector.map { profile =>
+        ProfilerResult(
+          profile.label.asInstanceOf[String],
+          profile.value.asInstanceOf[String].toDouble,
+          profile.unit.asInstanceOf[String],
+          AggregationPolicy.valueOf(profile.policy.asInstanceOf[String])
+        )
+      }
+      IterationResult(score, workers, trial, profiles)
     }
 
   end decode

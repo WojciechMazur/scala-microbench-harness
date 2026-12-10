@@ -30,7 +30,12 @@ final case class TrialMetadata(
     measurementOperations: Long
 )
 
-final case class IterationResult(score: Double, workers: Vector[RawResult], trial: Option[TrialMetadata] = None)
+final case class IterationResult(
+    score: Double,
+    workers: Vector[RawResult],
+    trial: Option[TrialMetadata] = None,
+    profiles: Vector[ProfilerResult] = Vector.empty
+)
 
 trait MeasurementMath:
 
