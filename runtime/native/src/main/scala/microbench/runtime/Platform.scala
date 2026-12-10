@@ -110,8 +110,9 @@ object Platform extends ProcessPlatform:
 
   def description: String = "Scala Native"
 
-  override protected def allocationUnsupportedReason: String =
+  override protected def gcMetricsUnsupported: Option[String] = Option.when(!LinktimeInfo.isGCMetricsEnabled)(
     "the garbage collector was built without metrics (GarbageCollectorConfig.withMetricsEnabled(false))"
+  )
 
   override protected def collectionUnsupported: Option[String] = Option.when(
     LinktimeInfo.garbageCollector == "none"

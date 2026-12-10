@@ -21,6 +21,8 @@ import java.lang.management.ManagementFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 
+import scala.jdk.CollectionConverters.*
+
 import com.sun.management.ThreadMXBean
 import org.openjdk.jmh.annotations.Mode
 
@@ -60,10 +62,10 @@ trait ProcessPlatform:
   def jvmInfo: Option[JvmInfo] = None
 
   /** Profilers available with `-prof`, including those this platform cannot run. */
-  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory))
+  def profilers: Vector[Profiler] = Vector(new GcProfiler(gcMemory), new MemPoolProfiler(memoryPools))
 
-  /** Why allocated bytes per thread cannot be measured, when the thread MXBean does not support it. */
-  protected def allocationUnsupportedReason: String = "this runtime does not measure allocated memory per thread"
+  /** Why the runtime reports no allocated bytes or memory pools, or `None` when it does. */
+  protected def gcMetricsUnsupported: Option[String] = None
 
   /** Why collections cannot be counted, or `None` when they can. */
   protected def collectionUnsupported: Option[String] = None
@@ -80,7 +82,11 @@ trait ProcessPlatform:
   /** [[GcProfiler]] through the thread and garbage collector MXBeans. */
   object gcMemory extends GcProfiler.ThreadCounters:
     def description: String = "GC profiling via standard MBeans"
-    def allocationUnsupported: Option[String] = Option.when(threads.isEmpty)(allocationUnsupportedReason)
+
+    def allocationUnsupported: Option[String] = gcMetricsUnsupported.orElse(
+      Option.when(threads.isEmpty)("this runtime does not measure allocated memory per thread")
+    )
+
     def collectionUnsupported: Option[String] = ProcessPlatform.this.collectionUnsupported
     def threadAllocatedBytes(): Long = threads.get.getCurrentThreadAllocatedBytes()
 
@@ -96,6 +102,15 @@ trait ProcessPlatform:
         if c > 0 then count += c
         if t > 0 then time += t
       (count, time)
+
+  /** [[MemPoolProfiler]] through the memory pool MXBeans. */
+  object memoryPools extends MemPoolProfiler.Pools:
+    private lazy val pools = ManagementFactory.getMemoryPoolMXBeans().asScala.toVector
+    def description: String = "Memory pool/footprint profiling via standard MBeans"
+    override def unsupported: Option[String] = gcMetricsUnsupported
+    def resetPeaks(): Unit = pools.foreach(_.resetPeakUsage())
+    def peaks(): Vector[(String, Double)] = pools.map(p => p.getName() -> p.getPeakUsage().getUsed().toDouble)
+    def isCode(pool: String): Boolean = pool.contains("CodeHeap") || pool.contains("Code Cache")
 
   /** Build settings that make measurements unrepresentative, reported once per run. */
   def buildWarnings: Seq[String] = Nil

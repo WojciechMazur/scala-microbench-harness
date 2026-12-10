@@ -1,9 +1,10 @@
 import sbt.{*, given}
 import sbt.Keys.*
 
-/** Known-answer checks of `-prof gc`, against upstream JMH on the JVM. */
+/** Known-answer checks of the profilers, against upstream JMH on the JVM. */
 object ProfilerChecks:
   val verifyGcProfiler = taskKey[Unit]("Check -prof gc results against known allocations and upstream JMH")
+  val verifyMempoolProfiler = taskKey[Unit]("Check -prof mempool against a known retained footprint")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -83,19 +84,44 @@ object ProfilerChecks:
 
   end checkPlatform
 
+  /** Platforms whose profiler results are checked. */
+  private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
+
+  /** Reads one result file, keeps it for CI and logs its metrics. */
+  private def load(kind: String, platform: String, file: File, log: Logger): Vector[Run] =
+    val runs = read(file)
+    IO.copyFile(file, evidence / s"$kind-$platform.json")
+    show(platform, runs, log)
+    runs
+
+  /** Checks the peak memory use with 2^20 retained objects less without them. */
+  private def checkFootprint(platform: String, runs: Vector[Run], log: Logger): Unit =
+    def used(count: String) = runs
+      .find(_.params.get("count").contains(count))
+      .flatMap(_.score("mempool.total.used"))
+      .getOrElse(sys.error(s"[$platform] no mempool.total.used for count=$count"))
+    val kib = used("1048576") - used("0")
+    log.info(f"[$platform] retained 2^20 objects: $kib%.0f KiB")
+    // JVM: 16-byte objects and a 4 MiB array of compressed references; elsewhere at least 8 MiB of references.
+    val (min, max) = if platform.endsWith("jvm") then (16384, 28672) else (8192, 65536)
+    assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyMempoolProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      val files = platforms.map(p => p -> root / "run" / p / "mempool.json") ++
+        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "mempool.json"))
+      for (platform, file) <- files do checkFootprint(platform, load("mempool", platform, file, log), log)
+    },
     verifyGcProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
       def verify(platform: String, gcFile: File, churnFile: File): Vector[Run] =
-        val gc = read(gcFile)
-        val churn = read(churnFile)
-        IO.copyFile(gcFile, evidence / s"gc-$platform.json")
-        IO.copyFile(churnFile, evidence / s"churn-$platform.json")
-        show(platform, gc ++ churn, log)
-        checkPlatform(platform, gc, churn)
+        val gc = load("gc", platform, gcFile, log)
+        checkPlatform(platform, gc, load("churn", platform, churnFile, log))
         gc
-      val gcRuns = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm")).map { platform =>
+      val gcRuns = platforms.map { platform =>
         val directory = root / "run" / platform
         platform -> verify(platform, directory / "gc.json", directory / "churn.json")
       }.toMap

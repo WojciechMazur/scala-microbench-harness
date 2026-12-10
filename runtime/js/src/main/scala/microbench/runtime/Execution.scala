@@ -146,7 +146,7 @@ object Execution extends MeasurementMath:
           )
           active.reverseIterator.foreach(id => env.fixture(id, 1, false))
           allOperations = operations(mode, c, Vector(raw), batch, all = true)
-          profiles = profilers.flatMap(_.iterationStop(allOperations))
+          profiles = profilers.reverse.flatMap(_.iterationStop(allOperations))
         catch case t: Throwable => failure = t
         if failure == null then
           lastRaw = raw
