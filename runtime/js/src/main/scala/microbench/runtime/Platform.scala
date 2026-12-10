@@ -161,7 +161,12 @@ object Platform:
         "Stack profiler with V8's sampling CPU profiler",
         "V8 attributes WebAssembly samples to unnamed functions, with inlined callees merged into their callers"
       )
-    else V8StackProfiler()
+    else V8StackProfiler(),
+    Profilers.unavailable(
+      "perfnorm",
+      "Linux perf statistics, normalized by operation count",
+      "the Node.js host does not run perf yet"
+    )
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */
