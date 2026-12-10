@@ -56,6 +56,12 @@ trait Profiler:
 
   def session(options: Map[String, String], threads: Int): ProfilerSession
 
+  /** In the coordinating process: a fork's output without what this profiler consumes, and its results for the
+    * fork's whole measurement.
+    */
+  def forkOutput(options: Map[String, String], output: String): (String, Vector[ProfilerResult]) =
+    (output, Vector.empty)
+
 object Profilers:
 
   /** Created once: profilers may probe their tools. */
@@ -121,6 +127,13 @@ object Profilers:
   def attachToLast(measured: Vector[IterationResult], results: Vector[ProfilerResult]): Vector[IterationResult] =
     if results.isEmpty || measured.isEmpty then measured
     else measured.updated(measured.size - 1, measured.last.copy(profiles = measured.last.profiles ++ results))
+
+  /** Lets the selected profilers read a fork's output in the coordinating process. */
+  def forkOutput(specs: Vector[String], output: String): (String, Vector[ProfilerResult]) =
+    specs.map(lookup).foldLeft((output, Vector.empty[ProfilerResult])) { case ((text, results), (profiler, options)) =>
+      val (rest, extra) = profiler.forkOutput(options, text)
+      (rest, results ++ extra)
+    }
 
   def listing: String =
     val (missing, supported) = available.partition(p => unsupported(p.name).nonEmpty)

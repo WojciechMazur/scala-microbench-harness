@@ -14,7 +14,7 @@ benchmark harness at compile time and the SMH runtime executes it.
 | Forks | JVM processes | fresh processes | fresh Node.js processes | fresh Node.js processes |
 | Process containment | JMH | process groups (POSIX), job objects (Windows) | process groups (POSIX), best effort on Windows | as JS |
 | Collection requests (`-gc`) | yes | yes | needs `--expose-gc` | needs `--expose-gc` |
-| Profilers (`-prof`) | yes | [`gc`, `mempool`, `pauses`](#profilers) | [`gc`, `mempool`, `pauses`](#profilers) | [`gc`, `mempool`](#profilers) |
+| Profilers (`-prof`) | yes | [`gc`, `mempool`, `pauses`](#profilers) | [`gc`, `mempool`, `comp`](#profilers) | [`gc`, `mempool`](#profilers) |
 
 ## Profilers
 
@@ -27,6 +27,7 @@ profiler cannot run on the current platform.
 | `gc` | `gc.alloc.rate` (MB/sec), `gc.alloc.rate.norm` (B/op), `gc.count`, `gc.time` | per-thread allocation counters and collector MXBeans | the same MXBeans; allocation needs GC metrics, on by default (`GarbageCollectorConfig.withMetricsEnabled`); no `gc.count` with the `none` GC | V8 heap statistics and `v8.GCProfiler`; on JS, typed array contents outside the V8 heap, such as `Array[Byte]` data, are not counted |
 | `mempool` | peak use of every memory pool per iteration, its code pools and the total, KiB | memory pool MXBeans | the same MXBeans: the small and large object spaces, or one heap; needs GC metrics | V8 heap spaces: the largest use before each collection and at the end of the iteration |
 | `pauses` | `pauses` (ms), `pauses.count`, `pauses.max` (ms) | yes | needs multithreading | no: no thread beside the benchmark |
+| `comp` | `compiler.time.profiled` (ms), and on the JVM `compiler.time.total` (ms) | compilation MXBean | no: compiled ahead of time | JS: V8's `--trace-opt` and `--trace-deopt` in measurement iterations, with `compiler.compilations` and `compiler.deopts`, for a fork's whole measurement; needs forks; no on Wasm |
 
 Profiler results are secondary results and appear in every result format. As in JMH, `gc.alloc.rate.norm` counts
 everything the benchmark and the harness allocate from iteration setup to iteration teardown, divided by all
