@@ -54,9 +54,11 @@ object ProfilerChecks:
       assert(run.metrics.get("gc.alloc.rate").exists(_._2 == "MB/sec"), s"[$platform] ${run.key}: no gc.alloc.rate")
     }
     gc.filter(_.name.startsWith("AllocationFree.")).foreach { run =>
-      // JMH omits the normalized rate of an iteration that allocated nothing.
+      // JMH omits the normalized rate of an iteration that allocated nothing. On Node.js, the host and the harness
+      // allocate a little during each iteration, which slower machines spread over fewer operations.
       val norm = run.norm.getOrElse(0.0)
-      assert(norm < 0.5, s"[$platform] ${run.key}: allocation-free benchmark allocated $norm B/op")
+      val limit = if platform == "js" || platform == "wasm" then 8.0 else 0.5
+      assert(norm < limit, s"[$platform] ${run.key}: allocation-free benchmark allocated $norm B/op")
     }
     // Node.js keeps byte array contents outside the V8 heap, which V8 does not count.
     gc.filter(run => run.name == "AllocationBytes.bytes" && platform != "js").foreach { run =>

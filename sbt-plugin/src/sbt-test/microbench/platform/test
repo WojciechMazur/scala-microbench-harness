@@ -27,7 +27,7 @@
 > failing native,js Jmh/run TimeoutBenchmark.block -foe true
 > failing native Jmh/run -i 0
 > failing js Jmh/run LifecycleBenchmark.sum -t 2
-> failing native,js Jmh/run -prof gc
+> failing native,js Jmh/run -prof nonexistent
 > failing native,js Jmh/run DoesNotExist
 > on native,js writeFirst
 > on native,js Jmh/compile
