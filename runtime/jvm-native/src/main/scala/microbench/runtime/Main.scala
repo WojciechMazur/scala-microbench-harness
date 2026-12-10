@@ -23,7 +23,8 @@ import java.io.{
   DataInputStream,
   DataOutputStream,
   FileInputStream,
-  FileOutputStream
+  FileOutputStream,
+  IOException
 }
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -186,9 +187,12 @@ object Main:
         val deadline = new ForkDeadline(System.nanoTime(), math.max(ForkProgress.startupNanos, config.timeoutNanos))
         try
           while !process.waitFor(50, TimeUnit.MILLISECONDS) do
-            if Files.exists(progress) then
-              val text = new String(Files.readAllBytes(progress), StandardCharsets.UTF_8)
-              deadline.receive(text, System.nanoTime())
+            // The fork may be writing it; the next poll reads it.
+            try
+              if Files.exists(progress) then
+                val text = new String(Files.readAllBytes(progress), StandardCharsets.UTF_8)
+                deadline.receive(text, System.nanoTime())
+            catch case _: IOException => ()
             if deadline.expired(System.nanoTime()) then
               throw new java.util.concurrent.TimeoutException(
                 s"Benchmark fork timed out: ${descriptor.name}"
@@ -312,10 +316,19 @@ object Main:
     val parameters = trial.parameters
     var sequence = 0L
     val progress: (Int, Long) => Unit = (_, budget) =>
-      Files.write(
-        Paths.get(args(3)),
-        ForkProgress.message(sequence, math.max(1L, budget)).getBytes(StandardCharsets.UTF_8)
-      )
+      val message = ForkProgress.message(sequence, math.max(1L, budget)).getBytes(StandardCharsets.UTF_8)
+      // On Windows, the write fails while the parent reads the file.
+      var attempt = 0
+      while
+        try
+          Files.write(Paths.get(args(3)), message)
+          false
+        catch
+          case _: IOException if attempt < 100 =>
+            attempt += 1
+            Thread.sleep(1)
+            true
+      do ()
       sequence += 1
     val warmups = Vector.tabulate(p.getProperty("bulk.count", "0").toInt)(i => readEntry(p, s"bulk.$i.")._2)
     val observer: RunObserver =
