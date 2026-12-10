@@ -21,8 +21,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.concurrent.TimeUnit
 
-import scala.scalanative.posix.signal.{kill, SIGINT}
-
 /** Running an external sampler, such as `sample` or `perf`, against the benchmark process. */
 object Samplers:
   private val os = System.getProperty("os.name", "").toLowerCase
@@ -69,7 +67,7 @@ object Samplers:
     val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2)
     while process.isAlive && System.nanoTime() < deadline do
       // SIGINT makes the sampler write its report; it may have exited in between.
-      kill(process.pid().toInt, SIGINT)
+      run("kill", "-INT", process.pid().toString)
       process.waitFor(5, TimeUnit.SECONDS)
     if process.isAlive then
       process.destroyForcibly()
