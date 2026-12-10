@@ -107,14 +107,17 @@ object ProfilerChecks:
     val (min, max) = if platform.endsWith("jvm") then (16384, 28672) else (8192, 65536)
     assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
 
-  /** Checks one pause per collection, and few short pauses while sleeping; 3 iterations of 500 ms are measured. */
+  /** Checks at least one pause per collection, and few short pauses while sleeping; 3 iterations of 500 ms are
+    * measured. As in JMH, the threshold is the largest oversleep seen while calibrating, so after a quiet calibration
+    * shorter stops count too: up to twice as many pauses as collections on CI.
+    */
   private def checkPauses(platform: String, runs: Vector[Run], log: Logger): Unit =
     def find(name: String) = runs.find(_.name == name).getOrElse(sys.error(s"[$platform] no $name"))
     val collect = find("Pauses.collect")
     val count = collect.score("pauses.count").getOrElse(sys.error(s"[$platform] no pauses.count"))
     val collections = 1500.0 / collect.primary
     log.info(f"[$platform] Pauses.collect: $count%.0f pauses in $collections%.0f collections")
-    assert(count >= collections * 0.5 && count <= collections * 1.5, s"[$platform] $count pauses")
+    assert(count >= collections * 0.5 && count <= collections * 3, s"[$platform] $count pauses")
     val quiet = find("Pauses.sleep").score("pauses").filterNot(_.isNaN).getOrElse(0.0)
     assert(quiet < collect.score("pauses").get / 4, s"[$platform] sleeping paused for $quiet ms")
 
