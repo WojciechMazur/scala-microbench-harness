@@ -65,3 +65,20 @@ class Footprint:
   @Setup def retain(): Unit = retained = Array.fill(count)(new Object)
 
   @Benchmark def touch(): Int = retained.length
+
+/** Known answers for `-prof pauses`: a full collection per operation, with idle time so that collections don't merge
+  * into one pause, against sleeping alone.
+  */
+@Platforms(Array(Platform.JVM, Platform.Native), reason = "Pauses need a thread beside the benchmark")
+@State(Scope.Thread)
+@BenchmarkMode(Array(Mode.AverageTime))
+@OutputTimeUnit(TimeUnit.MILLISECONDS)
+class Pauses:
+  // Live data, so that a collection takes milliseconds on every platform.
+  var retained: Array[Array[Long]] = Array.fill(1 << 18)(new Array[Long](16))
+
+  @Benchmark def collect(): Unit =
+    System.gc()
+    Thread.sleep(5)
+
+  @Benchmark def sleep(): Unit = Thread.sleep(1)

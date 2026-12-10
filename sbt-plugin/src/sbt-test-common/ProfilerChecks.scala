@@ -5,6 +5,7 @@ import sbt.Keys.*
 object ProfilerChecks:
   val verifyGcProfiler = taskKey[Unit]("Check -prof gc results against known allocations and upstream JMH")
   val verifyMempoolProfiler = taskKey[Unit]("Check -prof mempool against a known retained footprint")
+  val verifyPausesProfiler = taskKey[Unit]("Check -prof pauses against collections and sleeping benchmarks")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -106,7 +107,29 @@ object ProfilerChecks:
     val (min, max) = if platform.endsWith("jvm") then (16384, 28672) else (8192, 65536)
     assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
 
+  /** Checks at least one pause per collection, and few short pauses while sleeping; 3 iterations of 500 ms are
+    * measured. As in JMH, the threshold is the largest oversleep seen while calibrating, so after a quiet calibration
+    * shorter stops count too: 1.8 pauses per collection on CI.
+    */
+  private def checkPauses(platform: String, runs: Vector[Run], log: Logger): Unit =
+    def find(name: String) = runs.find(_.name == name).getOrElse(sys.error(s"[$platform] no $name"))
+    val collect = find("Pauses.collect")
+    val count = collect.score("pauses.count").getOrElse(sys.error(s"[$platform] no pauses.count"))
+    val collections = 1500.0 / collect.primary
+    log.info(f"[$platform] Pauses.collect: $count%.0f pauses in $collections%.0f collections")
+    assert(count >= collections * 0.5 && count <= collections * 3, s"[$platform] $count pauses")
+    val quiet = find("Pauses.sleep").score("pauses").filterNot(_.isNaN).getOrElse(0.0)
+    assert(quiet < collect.score("pauses").get / 4, s"[$platform] sleeping paused for $quiet ms")
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyPausesProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      val profiled = platforms.filter(Set("jvm", "native"))
+      val files = profiled.map(p => p -> root / "run" / p / "pauses.json") ++
+        Option.when(profiled.contains("jvm"))("smh-jvm" -> smhResult(root, "pauses.json"))
+      for (platform, file) <- files do checkPauses(platform, load("pauses", platform, file, log), log)
+    },
     verifyMempoolProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
