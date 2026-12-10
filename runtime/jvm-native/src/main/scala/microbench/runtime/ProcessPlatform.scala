@@ -62,8 +62,11 @@ trait ProcessPlatform:
   def jvmInfo: Option[JvmInfo] = None
 
   /** Profilers available with `-prof`, including those this platform cannot run. */
-  def profilers: Vector[Profiler] =
-    Vector(new GcProfiler(gcMemory), new MemPoolProfiler(memoryPools), new PausesProfiler(threadsUnsupported))
+  def profilers: Vector[Profiler] = Vector(
+    new GcProfiler(gcMemory),
+    new MemPoolProfiler(memoryPools),
+    new PausesProfiler(threadsUnsupported)
+  )
 
   /** Why profilers cannot run a thread beside the benchmark, or `None` when they can. */
   protected def threadsUnsupported: Option[String] = None
