@@ -118,4 +118,22 @@ class ProfilerTest:
         assertTrue(result.profiles.exists(p => p.label == "gc.count" && p.value >= 0))
       }
 
+  @Test def mempoolReportsEveryPoolCodeAndTotal(): Unit =
+    val results = MemPoolProfiler.results(
+      Vector("Eden" -> 2048.0, "CodeHeap 'profiled'" -> 1024.0, "CodeHeap 'non-profiled'" -> 1024.0),
+      _.startsWith("CodeHeap")
+    )
+    assertEquals(
+      Vector(
+        "mempool.Eden.used" -> 2.0,
+        "mempool.CodeHeap 'profiled'.used" -> 1.0,
+        "mempool.CodeHeap 'non-profiled'.used" -> 1.0,
+        "mempool.total.codeheap.used" -> 2.0,
+        "mempool.total.used" -> 4.0
+      ),
+      results.map(r => r.label -> r.value)
+    )
+    assertTrue(results.forall(r => r.unit == "KiB" && r.policy == Max))
+    assertTrue(Profilers.listing.contains("mempool: Memory pool"))
+
 end ProfilerTest
