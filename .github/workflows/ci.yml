@@ -93,7 +93,8 @@ jobs:
   compatibility:
     name: Compatibility (${{ matrix.platform }}, ${{ matrix.os }}, LTO ${{ matrix.lto || 'none' }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Native on Windows takes about 53 minutes: the Scala Native 0.5.14 snapshot links more slowly.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
