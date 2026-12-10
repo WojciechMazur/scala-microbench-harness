@@ -18,6 +18,7 @@
 package microbench.runtime
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.results.AggregationPolicy
 
 /** Versioned, data-only event records. A crashed writer can leave a valid completed prefix. */
 private[runtime] object ForkEvents:
@@ -38,11 +39,12 @@ private[runtime] object ForkEvents:
           w.auxiliary.map(v => s"${hex(v.name)}:${hex(v.kind)}:${v.value}").mkString(";")
         ).mkString(",")
       }
-      .mkString("/")
+      .mkString("/") + "#" +
+    result.profiles.map(p => s"${hex(p.label)}:${hex(p.unit)}:${p.value}:${p.policy.name()}").mkString(";")
 
   private def decode(text: String): IterationResult =
     val parts = text.split("#", -1)
-    require(parts.length == 2, "Invalid event result")
+    require(parts.length == 3, "Invalid event result")
     val workers = parts(1).split("/", -1).toVector
     require(workers.nonEmpty && workers.size <= 65536, "Invalid event workers")
     IterationResult(
@@ -68,7 +70,21 @@ private[runtime] object ForkEvents:
               AuxiliaryValue(unhex(values(0)), unhex(values(1)), values(2).toDouble)
             }
         RawResult(fields(0).toLong, fields(1).toLong, samples, auxiliary, fields(2).toLong)
-      }
+      },
+      profiles =
+        if parts(2).isEmpty then Vector.empty
+        else
+          val entries = parts(2).split(";", -1)
+          require(entries.length <= 100000, "Invalid event profiler results")
+          entries.toVector.map { entry =>
+            val values = entry.split(":", -1); require(values.length == 4, "Invalid event profiler result")
+            ProfilerResult(
+              unhex(values(0)),
+              values(2).toDouble,
+              unhex(values(1)),
+              AggregationPolicy.valueOf(values(3))
+            )
+          }
     )
 
   end decode

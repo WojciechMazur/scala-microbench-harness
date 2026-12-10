@@ -31,6 +31,7 @@ import java.util.Properties
 import java.util.concurrent.TimeUnit
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.results.AggregationPolicy
 
 object Main:
 
@@ -368,7 +369,7 @@ object Main:
       new BufferedOutputStream(new FileOutputStream(path.toFile))
     )
     try
-      out.writeInt(0x4e4a4d34); out.writeInt(results.size)
+      out.writeInt(0x4e4a4d35); out.writeInt(results.size)
       results.foreach { iteration =>
         out.writeDouble(iteration.score)
         out.writeBoolean(iteration.trial.nonEmpty)
@@ -391,8 +392,14 @@ object Main:
             out.writeUTF(counter.name); out.writeUTF(counter.kind); out.writeDouble(counter.value)
           }
         }
+        out.writeInt(iteration.profiles.size)
+        iteration.profiles.foreach { profile =>
+          out.writeUTF(profile.label); out.writeUTF(profile.unit); out.writeDouble(profile.value)
+          out.writeUTF(profile.policy.name())
+        }
       }
     finally out.close()
+    end try
 
   end writeResults
 
@@ -404,7 +411,7 @@ object Main:
       val n = in.readInt();
       require(n >= 0 && n <= limit, "Invalid worker result length"); n
     try
-      require(in.readInt() == 0x4e4a4d34, "Incompatible worker protocol")
+      require(in.readInt() == 0x4e4a4d35, "Incompatible worker protocol")
       val result = Vector.fill(count(1000000)) {
         val score = in.readDouble()
         val trial =
@@ -425,11 +432,20 @@ object Main:
           }
           RawResult(operations, elapsed, samples, auxiliary, allInvocations)
         }
-        IterationResult(score, workers, trial)
+        val profiles = Vector.fill(count(100000)) {
+          ProfilerResult(
+            label = in.readUTF(),
+            unit = in.readUTF(),
+            value = in.readDouble(),
+            policy = AggregationPolicy.valueOf(in.readUTF())
+          )
+        }
+        IterationResult(score, workers, trial, profiles)
       }
       require(in.read() == -1, "Trailing worker protocol data")
       result
     finally in.close()
+    end try
 
   end readResults
 

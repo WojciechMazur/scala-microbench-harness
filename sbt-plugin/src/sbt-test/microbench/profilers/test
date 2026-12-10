@@ -1,0 +1,8 @@
+# Known-answer checks of -prof gc, with upstream JMH as the JVM reference.
+> bench Jmh/run -lprof
+> bench Jmh/run Allocation(Free|Bytes) -prof gc -wi 3 -i 5 -w 200ms -r 200ms -f 1 -foe true -rf json -rff gc.json
+> bench Jmh/run AllocationChurn -prof gc -wi 1 -i 3 -w 200ms -r 300ms -f 1 -foe true -rf json -rff churn.json
+> smh/run -lprof
+> smh/run Allocation(Free|Bytes) -prof gc -wi 3 -i 5 -w 200ms -r 200ms -f 1 -foe true -rf json -rff gc.json
+> smh/run AllocationChurn -prof gc -wi 1 -i 3 -w 200ms -r 300ms -f 1 -foe true -rf json -rff churn.json
+> verifyGcProfiler

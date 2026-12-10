@@ -15,7 +15,7 @@ env:
     microbench/platform microbench/reports microbench/api microbench/configuration microbench/result-extensions
     microbench/formatters microbench/output-factory microbench/stdio microbench/aggregation
   EXECUTION: >-
-    microbench/runner-failures microbench/fork-sequence microbench/execution microbench/output-format
+    microbench/runner-failures microbench/fork-sequence microbench/execution microbench/output-format microbench/profilers
 jobs:
   unit:
     name: Formatting, compilation and unit tests
