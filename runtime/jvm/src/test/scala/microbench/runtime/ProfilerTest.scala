@@ -179,4 +179,22 @@ class ProfilerTest:
     assertEquals(1.0, results("CPI").value, 0.0)
     assertEquals("insns/clk", results("IPC").unit)
 
+  @Test def assemblyProfilesAnnotateTheHottestFunctions(): Unit =
+    val report = ProfileReport.renderAssembly(
+      "bench",
+      Vector(
+        "Stacks.hotSpot\n0\nmovsd" -> 10.0,
+        "Stacks.hotSpot\n4\nsqrtsd %xmm0, %xmm0" -> 80.0,
+        "Stacks.hotSpot\n8\nret" -> 0.0,
+        "Stacks.coldSpot\n-1\n" -> 10.0
+      )
+    )
+    assertTrue(report, report.contains("100 samples"))
+    assertTrue(report, report.contains("....[Hottest region 1]"))
+    assertTrue(report, report.contains(" 80.00%  +0x0004: sqrtsd %xmm0, %xmm0"))
+    assertTrue(report, report.contains("         +0x0008: ret"))
+    assertTrue(report, report.contains(" 90.00%  Stacks.hotSpot"))
+    assertTrue(report, report.contains(" 10.00%  Stacks.coldSpot"))
+    assertFalse(report, report.contains("....[Hottest region 2]"))
+
 end ProfilerTest

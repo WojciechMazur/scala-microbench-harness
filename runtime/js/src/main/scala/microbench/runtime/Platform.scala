@@ -157,6 +157,11 @@ object Platform:
       "perfnorm",
       "Linux perf statistics, normalized by operation count",
       "the Node.js host does not run perf yet"
+    ),
+    Profilers.unavailable(
+      "perfasm",
+      "Assembly profiler: hottest native code, annotated with sampled program counters",
+      "V8's generated code is not disassembled"
     )
   )
 
