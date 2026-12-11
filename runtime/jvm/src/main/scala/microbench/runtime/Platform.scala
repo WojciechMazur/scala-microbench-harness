@@ -48,7 +48,17 @@ object Platform extends ProcessPlatform:
 
   def description: String = "JVM (" + System.getProperty("java.vm.name", "unknown") + ")"
   override def metadataSection: String = "jvmBackend"
-  override def profilers: Vector[Profiler] = super.profilers ++ Vector(CompilerProfiler, StackProfiler)
+
+  override def profilers: Vector[Profiler] = super.profilers ++ Vector(
+    CompilerProfiler,
+    StackProfiler,
+    Profilers.unavailable(
+      "perfasm",
+      "Assembly profiler: hottest native code, annotated with sampled program counters",
+      "JIT-compiled code needs HotSpot's hsdis disassembler; use upstream JMH's perfasm through sbt"
+    )
+  )
+
   override def runtimeVersion: String = System.getProperty("java.vm.version", "unknown")
 
   override def defaultBuildInfo: Seq[(String, String)] = Seq(

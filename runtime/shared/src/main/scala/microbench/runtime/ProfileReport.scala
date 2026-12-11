@@ -17,8 +17,8 @@
  */
 package microbench.runtime
 
-/** Text profiles, such as `-prof stack`, in JMH's `StackProfiler` layout. Each detail is a group, such as a thread
-  * state, followed by its frames, one per line.
+/** Text profiles: `-prof stack` in JMH's `StackProfiler` layout, where each detail is a thread state followed by
+  * its frames, one per line, and `-prof perfasm` as annotated hottest regions.
   */
 object ProfileReport:
   val top = 10
@@ -50,10 +50,40 @@ object ProfileReport:
     }
     out.result()
 
+  /** `perfasm`: details are the function, the instruction's offset in it and the instruction, or offset -1 for a
+    * whole function outside the hottest ones.
+    */
+  def renderAssembly(benchmark: String, details: Vector[(String, Double)]): String =
+    final case class Line(symbol: String, offset: Long, text: String, samples: Double)
+    val lines = details.map { case (detail, samples) =>
+      val parts = detail.split("\n", 3)
+      Line(parts(0), parts(1).toLong, if parts.length > 2 then parts(2) else "", samples)
+    }
+    val total = lines.map(_.samples).sum
+    def percent(value: Double): String = if value == 0 then "       " else f"${100 * value / total}%6.2f%%"
+    val functions = lines.groupMapReduce(_.symbol)(_.samples)(_ + _).toVector.sortBy(-_._2)
+    val annotated = lines.filter(_.offset >= 0).groupBy(_.symbol)
+    val out = new StringBuilder
+    out ++= s"Secondary result \"$benchmark:asm\":\n"
+    out ++= f"$total%.0f samples\n"
+    functions.filter((symbol, _) => annotated.contains(symbol)).zipWithIndex.foreach {
+      case ((symbol, samples), index) =>
+        out ++= s"\n....[Hottest region ${index + 1}]" + "." * 60 + "\n"
+        out ++= s"${percent(samples)} $symbol\n\n"
+        annotated(symbol).sortBy(_.offset).foreach { l =>
+          out ++= f"${percent(l.samples)}  +0x${l.offset}%04x: ${l.text}\n"
+        }
+    }
+    out ++= "\n....[Hottest functions]" + "." * 60 + "\n"
+    functions.take(20).foreach { case (symbol, samples) => out ++= s"${percent(samples)}  $symbol\n" }
+    out.result()
+
   def renderAll(results: Vector[RunResult]): String =
     results.flatMap { run =>
       val name = run.descriptor.name + run.parameters.toVector.sorted.map((k, v) => s" [$k=$v]").mkString
-      run.profileDetails.map((label, details) => render(name, label, details))
+      run.profileDetails.map { (label, details) =>
+        if label == "asm" then renderAssembly(name, details) else render(name, label, details)
+      }
     }.mkString("\n")
 
 end ProfileReport
