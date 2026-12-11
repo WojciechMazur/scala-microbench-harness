@@ -64,7 +64,8 @@ object Reports:
 
   def text(results: Vector[RunResult]): String =
     val report = ConsoleReport.render(expanded(results))
-    if report.isEmpty then "" else report + "\n"
+    val profiles = ProfileReport.renderAll(results)
+    (if report.isEmpty then "" else report + "\n") + (if profiles.isEmpty then "" else "\n" + profiles)
 
   def csv(results: Vector[RunResult]): String = delimited(results, ",")
   def scsv(results: Vector[RunResult]): String = delimited(results, ";")
@@ -118,5 +119,7 @@ object Reports:
   def console(results: Vector[RunResult]): Unit =
     val text = ConsoleReport.render(expanded(results))
     if text.nonEmpty then println(text)
+    val profiles = ProfileReport.renderAll(results)
+    if profiles.nonEmpty then println("\n" + profiles)
 
 end Reports

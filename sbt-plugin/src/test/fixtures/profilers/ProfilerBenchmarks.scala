@@ -125,3 +125,32 @@ class DeoptsStable:
   var other: Shape = new Circle(1)
 
   @Benchmark def area(): Double = DeoptsUnstable.total(shapes)
+
+/** Known answer for `-prof stack`: nine tenths of the work in `hotSpot`, one tenth in `coldSpot`, both kept out of
+  * line on every platform.
+  */
+@State(Scope.Thread)
+@BenchmarkMode(Array(Mode.AverageTime))
+@OutputTimeUnit(TimeUnit.MICROSECONDS)
+class Stacks:
+  var offset: Double = 1.0
+
+  @CompilerControl(CompilerControl.Mode.DONT_INLINE) @noinline
+  def hotSpot(n: Int): Double =
+    var total = 0.0
+    var i = 0
+    while i < n do
+      total += math.sqrt(i + offset)
+      i += 1
+    total
+
+  @CompilerControl(CompilerControl.Mode.DONT_INLINE) @noinline
+  def coldSpot(n: Int): Double =
+    var total = 0.0
+    var i = 0
+    while i < n do
+      total += math.sqrt(i + offset)
+      i += 1
+    total
+
+  @Benchmark def mixed(): Double = hotSpot(9000) + coldSpot(1000)

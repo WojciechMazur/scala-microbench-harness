@@ -40,7 +40,9 @@ private[runtime] object ForkEvents:
         ).mkString(",")
       }
       .mkString("/") + "#" +
-    result.profiles.map(p => s"${hex(p.label)}:${hex(p.unit)}:${p.value}:${p.policy.name()}").mkString(";")
+    result.profiles
+      .map(p => s"${hex(p.label)}:${hex(p.unit)}:${p.value}:${p.policy.name()}:${hex(p.detail)}")
+      .mkString(";")
 
   private def decode(text: String): IterationResult =
     val parts = text.split("#", -1)
@@ -77,12 +79,13 @@ private[runtime] object ForkEvents:
           val entries = parts(2).split(";", -1)
           require(entries.length <= 100000, "Invalid event profiler results")
           entries.toVector.map { entry =>
-            val values = entry.split(":", -1); require(values.length == 4, "Invalid event profiler result")
+            val values = entry.split(":", -1); require(values.length == 5, "Invalid event profiler result")
             ProfilerResult(
               unhex(values(0)),
               values(2).toDouble,
               unhex(values(1)),
-              AggregationPolicy.valueOf(values(3))
+              AggregationPolicy.valueOf(values(3)),
+              unhex(values(4))
             )
           }
     )
