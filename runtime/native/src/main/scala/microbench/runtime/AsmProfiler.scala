@@ -124,7 +124,7 @@ object AsmProfiler:
       Vector("perf", "record", "-F", frequency.toString, "-p", pid.toString, "-o", output.toString)
 
     def samples(output: Path, executable: String): Vector[(Pc, Long)] =
-      val (status, text) = Samplers.run("perf", "script", "-i", output.toString, "-F", "sym,symoff,dso")
+      val (status, text) = Samplers.run("perf", "script", "-i", output.toString, "-F", "ip,sym,symoff,dso")
       require(status == 0, "perf script failed:\n" + text)
       parsePerfScript(text, executable)
 
@@ -137,9 +137,11 @@ object AsmProfiler:
       case Start(`image`, symbol, count)         => Pc(symbol, 0L) -> count.toLong
     }.toVector.groupMapReduce(_._1)(_._2)(_ + _).toVector
 
-  /** `perf script -F sym,symoff,dso` lines such as `  _SM...hotSpotidEO+0x2c (/path/bench)`. */
+  /** `perf script -F ip,sym,symoff,dso` lines such as `  55d0c0de0888 _SM...hotSpotidEO+0x2c (/path/bench)`; perf
+    * prints no symbol without the address.
+    */
   def parsePerfScript(text: String, executable: String): Vector[(Pc, Long)] =
-    val Entry = raw"\s*(.+?)\+0x([0-9a-f]+)\s+\((.+)\)\s*".r
+    val Entry = raw"\s*[0-9a-f]+\s+(.+?)\+0x([0-9a-f]+)\s+\((.+)\)\s*".r
     text.linesIterator.collect {
       case Entry(symbol, offset, dso) if dso == executable || dso.endsWith("/" + executable) =>
         Pc(symbol, java.lang.Long.parseLong(offset, 16))
