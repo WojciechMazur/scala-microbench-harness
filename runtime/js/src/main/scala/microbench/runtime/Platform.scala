@@ -152,7 +152,12 @@ object Platform:
     new MemPoolProfiler(memoryPools),
     Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark"),
     V8CompilerProfiler(isWasm),
-    V8StackProfiler(isWasm)
+    V8StackProfiler(isWasm),
+    Profilers.unavailable(
+      "perfnorm",
+      "Linux perf statistics, normalized by operation count",
+      "the Node.js host does not run perf yet"
+    )
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */

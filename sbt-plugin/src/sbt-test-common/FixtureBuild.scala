@@ -157,6 +157,8 @@ object FixtureBuild:
 
   private val SucceededMarker = "fixtureCommandSucceeded"
 
+  val isLinux: Boolean = System.getProperty("os.name", "").toLowerCase.contains("linux")
+
   private def rows(state: State): Seq[(String, String)] =
     val structure = Project.extract(state).structure
     val found = structure.allProjectRefs.flatMap { reference =>
@@ -210,12 +212,15 @@ object FixtureBuild:
     *   - `bench <command>` runs the command on every platform under test
     *   - `on <platforms> <command>` runs it on the listed platforms that are under test
     *   - `failing <platforms|all> <command>` requires it to fail on each of them
+    *   - `linux <command>` and `unlessLinux <command>` run the command only on Linux, or only elsewhere
     */
   val commands: Seq[Setting[?]] = Seq(
     Keys.commands ++= Seq(
       Command.single("bench")((state, command) => runOn(state, None, command.trim, expectSuccess = true)),
       selective("on", expectSuccess = true),
       selective("failing", expectSuccess = false),
+      Command.single("linux")((state, command) => if isLinux then command :: state else state),
+      Command.single("unlessLinux")((state, command) => if isLinux then state else command :: state),
       Command.command(SucceededMarker)(identity)
     )
   )
