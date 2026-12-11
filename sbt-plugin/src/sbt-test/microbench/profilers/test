@@ -26,3 +26,6 @@
 > linux verifyPerfNormProfiler
 > unlessLinux failing native Jmh/run Spin -prof perfnorm -wi 0 -i 1 -r 10ms -f 1
 > failing js,wasm Jmh/run Spin -prof perfnorm -wi 0 -i 1 -r 10ms -f 1
+> linux on native Jmh/run Stacks -prof perfasm -wi 2 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf text -rff perfasm.txt
+> linux verifyPerfasmProfiler
+> failing js,wasm Jmh/run Stacks -prof perfasm -wi 0 -i 1 -r 10ms -f 1

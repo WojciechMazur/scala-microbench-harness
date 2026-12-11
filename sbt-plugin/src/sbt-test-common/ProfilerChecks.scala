@@ -9,6 +9,7 @@ object ProfilerChecks:
   val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
   val verifyStackProfiler = taskKey[Unit]("Check -prof stack against a known split of the work")
   val verifyPerfNormProfiler = taskKey[Unit]("Check -prof perfnorm against the time and steps per operation")
+  val verifyPerfasmProfiler = taskKey[Unit]("Check -prof perfasm against a known split of the work")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -181,7 +182,35 @@ object ProfilerChecks:
       assert(instructions >= (1 << 20), s"[$platform] $instructions instructions/op")
     }
 
+  /** `hotSpot`'s share of the samples in `hotSpot` and `coldSpot`, and its sampled square root instruction. */
+  private def checkPerfasm(platform: String, report: String, log: Logger): Unit =
+    val Function = raw"\s*([0-9.]+)%\s+(\S+)\s*".r
+    val functions = report.linesIterator
+      .dropWhile(!_.contains("[Hottest functions]"))
+      .drop(1)
+      .collect { case Function(share, name) => name -> share.toDouble }
+      .toMap
+    def share(method: String) = functions.collect { case (name, s) if name.endsWith("Stacks." + method) => s }.sum
+    val (hot, cold) = (share("hotSpot"), share("coldSpot"))
+    assert(hot + cold > 0, s"[$platform] neither method sampled:\n$report")
+    log.info(f"[$platform] perfasm hotSpot: ${hot * 100 / (hot + cold)}%.1f%% of hotSpot and coldSpot, 90%% expected")
+    assert(hot / (hot + cold) > 0.75 && hot / (hot + cold) < 0.98, s"[$platform] hotSpot $hot%, coldSpot $cold%")
+    val region = report.linesIterator
+      .dropWhile(line => !line.contains("Stacks.hotSpot") || !line.contains("%"))
+      .takeWhile(!_.startsWith("....["))
+      .toVector
+    val sampledSqrt = region.exists(line => line.contains("sqrt") && line.trim.headOption.exists(_.isDigit))
+    assert(sampledSqrt, s"[$platform] no sampled square root in hotSpot:\n${region.mkString("\n")}")
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyPerfasmProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      for platform <- platforms.filter(Set("native")) do
+        val file = root / "run" / platform / "perfasm.txt"
+        IO.copyFile(file, evidence / s"perfasm-$platform.txt")
+        checkPerfasm(platform, IO.read(file), log)
+    },
     verifyPerfNormProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
