@@ -122,9 +122,6 @@ object Platform:
       if Host.gcProfileExact then "GC profiling via V8 heap statistics and v8.GCProfiler"
       else "GC profiling via v8.GCProfiler; allocation estimated from heap usage and collected bytes"
 
-    def allocationUnsupported: Option[String] = None
-    def collectionUnsupported: Option[String] = None
-
     override def warnings: Vector[String] = Vector(
       "typed array contents outside the V8 heap, such as Array[Byte] data, are not counted as allocation"
     )

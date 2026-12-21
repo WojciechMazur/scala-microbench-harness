@@ -80,8 +80,8 @@ trait ProcessPlatform:
   /** [[GcProfiler]] through the thread and garbage collector MXBeans. */
   object gcMemory extends GcProfiler.ThreadCounters:
     def description: String = "GC profiling via standard MBeans"
-    def allocationUnsupported: Option[String] = Option.when(threads.isEmpty)(allocationUnsupportedReason)
-    def collectionUnsupported: Option[String] = ProcessPlatform.this.collectionUnsupported
+    override def allocationUnsupported: Option[String] = Option.when(threads.isEmpty)(allocationUnsupportedReason)
+    override def collectionUnsupported: Option[String] = ProcessPlatform.this.collectionUnsupported
     def threadAllocatedBytes(): Long = threads.get.getCurrentThreadAllocatedBytes()
 
     def collections(): (Long, Long) =
