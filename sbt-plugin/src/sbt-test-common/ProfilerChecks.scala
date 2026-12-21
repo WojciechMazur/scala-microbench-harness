@@ -187,7 +187,7 @@ object ProfilerChecks:
       assert(instructions >= (1 << 20), s"[$platform] $instructions instructions/op")
     }
 
-  /** `hotSpot`'s share of the samples in `hotSpot` and `coldSpot`, and its sampled square root instruction. */
+  /** `hotSpot`'s share of the samples in `hotSpot` and `coldSpot`, and a sample at or just after its square root. */
   private def checkPerfasm(platform: String, report: String, log: Logger): Unit =
     val Function = raw"\s*([0-9.]+)%\s+(\S+)\s*".r
     val functions = report.linesIterator
@@ -204,8 +204,10 @@ object ProfilerChecks:
       .dropWhile(line => !line.contains("Stacks.hotSpot") || !line.contains("%"))
       .takeWhile(!_.startsWith("....["))
       .toVector
-    val sampledSqrt = region.exists(line => line.contains("sqrt") && line.trim.headOption.exists(_.isDigit))
-    assert(sampledSqrt, s"[$platform] no sampled square root in hotSpot:\n${region.mkString("\n")}")
+    // Samples skid onto the instructions just after the one that was slow.
+    def sampled(line: String) = line.trim.headOption.exists(_.isDigit)
+    val sampledSqrt = region.sliding(3).exists(lines => lines.head.contains("sqrt") && lines.exists(sampled))
+    assert(sampledSqrt, s"[$platform] no sample near the square root in hotSpot:\n${region.mkString("\n")}")
 
   val rootSettings: Seq[Setting[?]] = Seq(
     verifyPerfasmProfiler := Def.uncached {
