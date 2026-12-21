@@ -22,12 +22,9 @@ import org.openjdk.jmh.results.AggregationPolicy
 /** `-prof comp` on Node.js: V8 traces its optimizing compilations and deoptimizations during measurement iterations.
   * V8 prints the traces on the fork's output, where the coordinating process counts and removes them.
   */
-final class V8CompilerProfiler(isWasm: Boolean) extends Profiler:
+final class V8CompilerProfiler extends Profiler:
   def name: String = "comp"
   def description: String = "V8 optimizing compilations and deoptimizations, from --trace-opt and --trace-deopt"
-
-  override def unsupported: Option[String] =
-    Option.when(isWasm)("V8 does not trace WebAssembly tier-up as it does JavaScript compilations")
 
   override def warnings(options: Map[String, String]): Vector[String] =
     Vector("results need forks: in-process runs (-f 0) print V8's traces instead")
