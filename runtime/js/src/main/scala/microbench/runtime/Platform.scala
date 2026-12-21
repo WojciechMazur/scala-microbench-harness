@@ -143,7 +143,13 @@ object Platform:
     new GcProfiler(gcMemory),
     new MemPoolProfiler(memoryPools),
     Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark"),
-    V8CompilerProfiler(isWasm)
+    if isWasm then
+      Profilers.unavailable(
+        "comp",
+        "V8 optimizing compilations and deoptimizations",
+        "V8 does not trace WebAssembly tier-up as it does JavaScript compilations"
+      )
+    else V8CompilerProfiler()
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */
