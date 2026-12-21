@@ -48,8 +48,9 @@ export function inspectNative(ir, assembly) {
   assert.match(allocation, /call[^\n]*scalanative_GC_alloc/);
   assert.match(allocation, /store atomic i64/);
   const explicit = definitions.find(text => text.split('\n')[0].includes('D17explicitBlackhole'));
-  assert.match(explicit, /call void @"scala_benchmark_consume"/);
-  assert.match(explicit, /call void @"scala_benchmark_consume_reference"/);
+  // Scala Native quotes every global name; llvm-dis only names that need it.
+  assert.match(explicit, /call void @"?scala_benchmark_consume"?\(/);
+  assert.match(explicit, /call void @"?scala_benchmark_consume_reference"?\(/);
   assert.ok(calls.filter(line => /scalanative_nano_time|clock_gettime|QueryPerformanceCounter/.test(line)).length >= 2, 'Clock boundaries missing from final measured code');
   assert.ok(calls.some(line => line.includes('scala_benchmark_consume')), 'Final measurement lost consumption calls');
   assert.doesNotMatch(measure, /call[^\n]*(?:Function0.*apply|ScriptedClock|java\.lang\.reflect)/, 'Indirect/test dispatch in hot loop');
