@@ -155,7 +155,13 @@ object Platform:
         "V8 does not trace WebAssembly tier-up as it does JavaScript compilations"
       )
     else V8CompilerProfiler(),
-    V8StackProfiler(isWasm)
+    if isWasm then
+      Profilers.unavailable(
+        "stack",
+        "Stack profiler with V8's sampling CPU profiler",
+        "V8 attributes WebAssembly samples to unnamed functions, with inlined callees merged into their callers"
+      )
+    else V8StackProfiler()
   )
 
   /** [[MemPoolProfiler]] over V8's heap spaces. */

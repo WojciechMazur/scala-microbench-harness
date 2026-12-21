@@ -72,6 +72,10 @@ final case class RunResult(
     * reported as text, see [[profileDetails]].
     */
   private lazy val profilerResults: Vector[(String, RunResult)] =
+    if forks.forall(_.forall(_.profiles.isEmpty)) then Vector.empty
+    else profilerSecondaries
+
+  private def profilerSecondaries: Vector[(String, RunResult)] =
     // Each iteration's results by label, unit and policy.
     val indexed = forks.map(_.map { iteration =>
       iteration -> iteration.profiles.iterator.filter(_.detail.isEmpty).map(p => (p.label, p.unit, p.policy) -> p).toMap
@@ -95,13 +99,8 @@ final case class RunResult(
     */
   lazy val profileDetails: Vector[(String, Vector[(String, Double)])] =
     val detailed = forks.flatten.flatMap(_.profiles).filter(_.detail.nonEmpty)
-    detailed.map(_.label).distinct.sorted.map { label =>
-      label ->
-        detailed
-          .filter(_.label == label)
-          .groupMapReduce(_.detail)(_.value)(_ + _)
-          .toVector
-          .sortBy((detail, total) => (-total, detail))
+    detailed.groupBy(_.label).toVector.sortBy(_._1).map { (label, profiles) =>
+      label -> profiles.groupMapReduce(_.detail)(_.value)(_ + _).toVector.sortBy((detail, total) => (-total, detail))
     }
 
   private def percentileResults(prefix: String): Vector[(String, RunResult)] =
