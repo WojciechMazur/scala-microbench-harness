@@ -109,6 +109,10 @@ object Profilers:
   def sessions(specs: Vector[String], threads: Int): Vector[ProfilerSession] =
     specs.map(lookup).map { case (profiler, options) => profiler.session(options, threads) }
 
+  /** Stops the sessions in reverse, so that each profiler measures within the others. */
+  def iterationStop(sessions: Vector[ProfilerSession], allOperations: Long): Vector[ProfilerResult] =
+    sessions.reverseIterator.flatMap(_.iterationStop(allOperations)).toVector
+
   /** Stops every session and adds what they report after the trial to the measured iterations. */
   def finish(
       sessions: Vector[ProfilerSession],
