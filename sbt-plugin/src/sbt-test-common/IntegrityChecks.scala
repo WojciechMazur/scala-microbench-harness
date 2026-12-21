@@ -1,4 +1,7 @@
+import java.nio.file.Files
+
 import scala.sys.process.*
+import scala.util.Using
 
 import sbt.{*, given}
 import sbt.Keys.*
@@ -8,6 +11,23 @@ object IntegrityChecks:
   /** Node.js preload that records what the host observes of the optimized workload. */
   val observeHost: File = file(sys.props("microbench.scripted.support")).getParentFile /
     "test/integrity/observe-host.mjs"
+
+  /** llvm-dis refers to function attributes by group, `#0`; spells the groups out on `define` lines, as textual IR. */
+  private def inlineAttributeGroups(module: String): String =
+    val groups = "(?m)^attributes #(\\d+) = \\{ (.*) \\}$".r
+      .findAllMatchIn(module)
+      .map(m => m.group(1) -> m.group(2))
+      .toMap
+    "(?m)^define[^\\n]*".r.replaceAllIn(
+      module,
+      line =>
+        scala.util.matching.Regex.quoteReplacement(
+          "#(\\d+)".r.replaceAllIn(
+            line.matched,
+            group => scala.util.matching.Regex.quoteReplacement(groups.getOrElse(group.group(1), group.matched))
+          )
+        )
+    )
 
   val verifyIntegrity = taskKey[Unit]("Retain and inspect optimized measurement artifacts")
 
@@ -85,21 +105,34 @@ object IntegrityChecks:
           .foreach(name => assert(disassembly.contains(name), "Optimized workload missing: " + name))
         assert(disassembly.contains("scala_benchmark_consume"), "Missing primitive consumption barrier")
         assert(disassembly.contains("scala_benchmark_consume_reference"), "Missing reference consumption barrier")
-        val ir = artifacts.filter(_.getName.endsWith(".ll"))
+        // Scala Native 0.5.14 emits bitcode, read back as text with llvm-dis; earlier versions emit textual IR.
+        val disassembler = sys.env.getOrElse("LLVM_DIS", "llvm-dis")
+        val ir = artifacts.collect {
+          case path if path.getName.endsWith(".ll") => IO.read(path)
+          case path if path.getName.endsWith(".bc") =>
+            inlineAttributeGroups(Process(Seq(disassembler, "-o", "-", path.getAbsolutePath)).!!)
+        }
         val definitions = "(?ms)^define[^\\n]*(?:IntegrityBenchmark|BenchmarkMain|Blackhole)[^\\n]*\\{.*?^\\}".r
-        val functions = ir.flatMap(path => definitions.findAllIn(IO.read(path)).toVector)
+        val functions = ir.flatMap(text => definitions.findAllIn(text).toVector)
         assert(functions.nonEmpty, "No optimized benchmark LLVM functions retained")
         IO.write(evidence / "optimized-functions.ll", functions.mkString("\n\n"))
         val dumps = artifacts.filter(_.getName.endsWith(".hnir"))
-        dumps.foreach(path =>
-          IO.write(
-            evidence / path.getName,
-            IO.read(path)
-              .split("(?m)(?=^[^ %}][^\\n]*(?:def |class |module |trait |const |var ))")
-              .filter(block => block.linesIterator.nextOption().exists(_.contains("IntegrityBenchmark")))
-              .mkString("\n")
-          )
-        )
+        // Dumps of a whole program are large: keep the benchmark's definitions line by line.
+        val definition = "^[^ %}].*(?:def |class |module |trait |const |var ).*".r
+        dumps.foreach { path =>
+          Using.resources(
+            Files.newBufferedReader(path.toPath),
+            Files.newBufferedWriter((evidence / path.getName).toPath)
+          ) {
+            (in, out) =>
+              var keep = false
+              in.lines().forEach { line =>
+                if definition.matches(line) then keep = line.contains("IntegrityBenchmark")
+                if keep then
+                  out.write(line); out.newLine()
+              }
+          }
+        }
         val inspector =
           file(sys.props("microbench.scripted.support")).getParentFile / "test/integrity/inspect-native.mjs"
         assert(

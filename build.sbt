@@ -135,12 +135,14 @@ lazy val sbtPlugin = project
     scalaVersion := sbtScalaVersion,
     crossScalaVersions := Seq(sbtScalaVersion),
     pluginCrossBuild / sbtVersion := "2.1.1",
-    addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.13"),
+    addSbtPlugin("org.scala-native" % "sbt-scala-native" % scalaNativeVersion),
     addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0"),
     addSbtPlugin("pl.project13.scala" % "sbt-jmh" % "0.4.8"),
     scriptedBufferLog := false,
     scriptedLaunchOpts ++= Seq(
       "-Xmx1024m",
+      // The Scala Native 0.5.14 optimizer recurses past the default stack on Windows.
+      "-Xss8m",
       "-Dstdout.encoding=UTF-8",
       "-Dstderr.encoding=UTF-8",
       "-Dplugin.version=" + version.value,
