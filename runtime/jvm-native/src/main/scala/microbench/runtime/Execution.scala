@@ -80,7 +80,6 @@ object Execution extends MeasurementMath:
     val iterations = c.warmupIterations + c.measurementIterations
     val profilers = Profilers.sessions(c.profilers, c.threads)
     val observing = observer ne TrialObserver.Disabled
-    val profiling = profilers.nonEmpty
     // Observer code must not consume workers' timed barrier budgets. Only the coordinator runs it.
     val observerGates =
       if observing then
@@ -169,7 +168,7 @@ object Execution extends MeasurementMath:
                   else benchmarkParams.getMeasurement()
                 val control = current.get()
                 env.notifyControl = control.notifyControl
-                if profiling then profilers.foreach(_.workerStart(index))
+                profilers.foreach(_.workerStart(index))
                 // JMH rendezvous before iteration setup, including unsynchronized iterations.
                 interruptible(preSetup.await(c.timeoutNanos, TimeUnit.NANOSECONDS))
                 definitions.foreach(state => env.fixture(state.id, 1, true))
@@ -181,7 +180,7 @@ object Execution extends MeasurementMath:
                   if error.get() != null then control.failure = error.get()
                 waitPhase() // no iteration teardown while another worker measures
                 definitions.reverse.foreach(state => env.fixture(state.id, 1, false))
-                if profiling then profilers.foreach(_.workerStop(index))
+                profilers.foreach(_.workerStop(index))
                 // Last-iteration getters run once, after trial teardown.
                 if iteration != iterations - 1 then results(index) = d.capture(suite, env, results(index))
                 waitPhase()

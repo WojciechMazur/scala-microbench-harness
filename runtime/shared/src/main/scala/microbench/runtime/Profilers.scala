@@ -60,7 +60,12 @@ object Profilers:
 
   /** Created once: profilers may probe their tools. */
   private lazy val available: Vector[Profiler] = Platform.profilers
-  private lazy val unsupported: Map[String, Option[String]] = available.map(p => p.name -> p.unsupported).toMap
+
+  /** Probed on first use: a fork only probes the profilers it runs. */
+  private val reasons = scala.collection.mutable.Map.empty[String, Option[String]]
+
+  private def unsupported(profiler: Profiler): Option[String] =
+    reasons.getOrElseUpdate(profiler.name, profiler.unsupported)
 
   /** Splits `name:key=value;key=value`, as JMH's `-prof` does. */
   def parse(spec: String): (String, Map[String, String]) =
@@ -83,7 +88,7 @@ object Profilers:
           s"Unknown profiler: $name. Profilers on ${Platform.description}: " + available.map(_.name).mkString(", ")
         )
       )
-    unsupported(name).foreach(reason =>
+    unsupported(profiler).foreach(reason =>
       throw new IllegalArgumentException(s"Profiler $name is not supported on ${Platform.description}: $reason")
     )
     val known = profiler.options.map(_._1).toSet
@@ -123,7 +128,7 @@ object Profilers:
     else measured.updated(measured.size - 1, measured.last.copy(profiles = measured.last.profiles ++ results))
 
   def listing: String =
-    val (missing, supported) = available.partition(p => unsupported(p.name).nonEmpty)
+    val (missing, supported) = available.partition(p => unsupported(p).nonEmpty)
     val width = (available.map(_.name.length) :+ 1).max
     def describe(p: Profiler, text: String): String =
       val head = String.format(s"%${width + 2}s: %s", p.name, text)
@@ -132,7 +137,7 @@ object Profilers:
       Vector("Supported profilers:\n" + supported.map(p => describe(p, p.description)).mkString("\n")) ++
         Option
           .when(missing.nonEmpty)(
-            "Unsupported profilers:\n" + missing.map(p => describe(p, unsupported(p.name).get)).mkString("\n")
+            "Unsupported profilers:\n" + missing.map(p => describe(p, unsupported(p).get)).mkString("\n")
           )
           .toVector
     sections.mkString("", "\n\n", "\n")
@@ -168,10 +173,10 @@ object GcProfiler:
     def description: String
 
     /** Why allocated bytes cannot be measured, or `None` when they can. */
-    def allocationUnsupported: Option[String]
+    def allocationUnsupported: Option[String] = None
 
     /** Why collections cannot be counted, or `None` when they can. */
-    def collectionUnsupported: Option[String]
+    def collectionUnsupported: Option[String] = None
 
     /** Limits of the allocation measurement, printed once per run. */
     def warnings: Vector[String] = Vector.empty
