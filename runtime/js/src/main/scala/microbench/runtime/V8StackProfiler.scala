@@ -25,13 +25,9 @@ import org.openjdk.jmh.results.AggregationPolicy
   * RUNNABLE. It runs for the whole trial, as V8 attributes samples in inlined functions only in code optimized while
   * it profiles; samples are counted by the iteration they fall in.
   */
-final class V8StackProfiler(isWasm: Boolean) extends Profiler:
+final class V8StackProfiler extends Profiler:
   def name: String = "stack"
   def description: String = "Stack profiler with V8's sampling CPU profiler"
-
-  override def unsupported: Option[String] = Option.when(isWasm)(
-    "V8 attributes WebAssembly samples to unnamed functions, with inlined callees merged into their callers"
-  )
 
   override def options: Vector[(String, String)] = Vector(
     "lines" -> "frames per stack, 1 by default",

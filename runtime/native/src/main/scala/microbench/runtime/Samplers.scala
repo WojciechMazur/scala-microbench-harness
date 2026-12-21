@@ -23,9 +23,8 @@ import java.util.concurrent.TimeUnit
 
 /** Running an external sampler, such as `sample` or `perf`, against the benchmark process. */
 object Samplers:
-  private val os = System.getProperty("os.name", "").toLowerCase
-  val isMac: Boolean = os.contains("mac")
-  val isLinux: Boolean = os.contains("linux")
+  val isMac: Boolean = scala.util.Properties.isMac
+  val isLinux: Boolean = scala.util.Properties.isLinux
 
   def onPath(executable: String): Boolean =
     sys.env.getOrElse("PATH", "").split(java.io.File.pathSeparatorChar).exists { directory =>

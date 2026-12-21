@@ -44,53 +44,33 @@ object StackProfiler extends Profiler:
     TimeUnit.MILLISECONDS.toNanos(Profilers.positiveOption(options, "period", 10))
   )
 
-  final class Session(threads: Int, lines: Int, period: Long) extends ProfilerSession:
+  final class Session(threads: Int, lines: Int, period: Long) extends BackgroundThreadSession("microbench-stack"):
     private val workers = new AtomicReferenceArray[Thread](threads)
-    @volatile private var running = false
-    private var sampler: Thread = null
-    // Written by the sampler only; read after it is joined.
+    private lazy val bean = ManagementFactory.getThreadMXBean()
+    private var ids = Array.emptyLongArray
+    // Written by the sampler only; read after it stops.
     private val samples = mutable.HashMap.empty[String, Long]
 
     override def workerStart(worker: Int): Unit = workers.set(worker, Thread.currentThread())
 
-    override def iterationStart(measurement: Boolean): Unit =
-      samples.clear()
-      running = true
-      sampler = new Thread(() => sample(), "microbench-stack")
-      sampler.setDaemon(true)
-      sampler.start()
+    protected def reset(): Unit = samples.clear()
 
     /** One VM operation reads the stacks of every registered worker. */
-    private def sample(): Unit =
-      val bean = ManagementFactory.getThreadMXBean()
-      var ids = Array.emptyLongArray
-      while running do
-        // Workers register when they start their first iteration.
-        if ids.length < threads then ids = (0 until threads).flatMap(i => Option(workers.get(i))).map(_.getId).toArray
-        if ids.nonEmpty then
-          bean.getThreadInfo(ids, lines).foreach { info =>
-            if info != null then
-              val frames = info.getStackTrace.map(frame => frame.getClassName + "." + frame.getMethodName)
-              val key = (info.getThreadState.toString +: frames).mkString("\n")
-              samples(key) = samples.getOrElse(key, 0L) + 1
-          }
-        LockSupport.parkNanos(period)
+    protected def step(): Unit =
+      // Workers register when they start their first iteration.
+      if ids.length < threads then ids = (0 until threads).flatMap(i => Option(workers.get(i))).map(_.getId).toArray
+      if ids.nonEmpty then
+        bean.getThreadInfo(ids, lines).foreach { info =>
+          if info != null then
+            val frames = info.getStackTrace.map(frame => frame.getClassName + "." + frame.getMethodName)
+            val key = (info.getThreadState.toString +: frames).mkString("\n")
+            samples(key) = samples.getOrElse(key, 0L) + 1
+        }
+      LockSupport.parkNanos(period)
 
-    private def stop(): Unit =
-      running = false
-      if sampler != null then sampler.join()
-      sampler = null
-
-    def iterationStop(allOperations: Long): Vector[ProfilerResult] =
-      stop()
+    protected def results(allOperations: Long): Vector[ProfilerResult] =
       samples.toVector.map((key, count) =>
         ProfilerResult("stack", count.toDouble, "samples", AggregationPolicy.SUM, key)
       )
-
-    override def trialStop(): Map[Int, Vector[ProfilerResult]] =
-      stop()
-      Map.empty
-
-  end Session
 
 end StackProfiler
