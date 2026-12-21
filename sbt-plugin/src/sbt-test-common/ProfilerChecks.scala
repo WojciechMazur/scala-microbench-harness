@@ -87,6 +87,11 @@ object ProfilerChecks:
   /** Platforms whose profiler results are checked. */
   private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
 
+  /** Each checked platform's result file `name` among `on`, with SMH's JVM result when the JVM is among them. */
+  private def resultFiles(root: File, name: String, on: Set[String] = platforms.toSet): Seq[(String, File)] =
+    platforms.filter(on).map(p => p -> root / "run" / p / name) ++
+      Option.when(platforms.contains("jvm") && on("jvm"))("smh-jvm" -> smhResult(root, name))
+
   /** Reads one result file, keeps it for CI and logs its metrics. */
   private def load(kind: String, platform: String, file: File, log: Logger): Vector[Run] =
     val runs = read(file)
@@ -110,9 +115,8 @@ object ProfilerChecks:
     verifyMempoolProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
-      val files = platforms.map(p => p -> root / "run" / p / "mempool.json") ++
-        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "mempool.json"))
-      for (platform, file) <- files do checkFootprint(platform, load("mempool", platform, file, log), log)
+      for (platform, file) <- resultFiles(root, "mempool.json") do
+        checkFootprint(platform, load("mempool", platform, file, log), log)
     },
     verifyGcProfiler := Def.uncached {
       val root = baseDirectory.value

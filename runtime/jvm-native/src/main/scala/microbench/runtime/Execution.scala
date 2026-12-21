@@ -248,8 +248,7 @@ object Execution extends MeasurementMath:
         waitPhase()
         val observed = results.toVector
         val allOperations = operations(mode, c, observed, batch, all = true)
-        // In reverse, so that each profiler measures within the others.
-        val profiles = profilers.reverse.flatMap(_.iterationStop(allOperations))
+        val profiles = Profilers.iterationStop(profilers, allOperations)
         if warmup then warmupOperations += allOperations
         else measurementOperations += allOperations
         if !warmup then
