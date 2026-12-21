@@ -130,10 +130,8 @@ object ProfilerChecks:
     verifyPausesProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
-      val profiled = platforms.filter(Set("jvm", "native"))
-      val files = profiled.map(p => p -> root / "run" / p / "pauses.json") ++
-        Option.when(profiled.contains("jvm"))("smh-jvm" -> smhResult(root, "pauses.json"))
-      for (platform, file) <- files do checkPauses(platform, load("pauses", platform, file, log), log)
+      for (platform, file) <- resultFiles(root, "pauses.json", Set("jvm", "native")) do
+        checkPauses(platform, load("pauses", platform, file, log), log)
     },
     verifyMempoolProfiler := Def.uncached {
       val root = baseDirectory.value
