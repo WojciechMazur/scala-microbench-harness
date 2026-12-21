@@ -18,7 +18,7 @@ Add the plugin to `project/plugins.sbt`:
 addSbtPlugin("io.github.wojciechmazur" % "sbt-microbench" % "1.0.0")
 // Optionally: sbt-microbench depends on these versions, list them only to use newer ones.
 addSbtPlugin("pl.project13.scala" % "sbt-jmh" % "0.4.8")
-addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.13")
+addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.14")
 addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0")
 ```
 
@@ -136,7 +136,7 @@ The same main method runs with scala-cli:
 //> using nativeMode release-full
 //> using nativeMultithreading
 //> using jsMode release
-//> using nativeVersion 0.5.13
+//> using nativeVersion 0.5.14
 
 import microbench.{run, suite}
 
