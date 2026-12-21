@@ -39,10 +39,12 @@ final class PausesProfiler(threadsUnsupported: => Option[String]) extends Profil
   )
 
   def session(options: Map[String, String], threads: Int): ProfilerSession =
-    def micros(key: String) =
-      options.get(key).map(_ => TimeUnit.MICROSECONDS.toNanos(Profilers.positiveOption(options, key, 1)))
-    val period = micros("period").getOrElse(TimeUnit.MICROSECONDS.toNanos(50))
-    new PausesProfiler.Session(period, micros("threshold").getOrElse(PausesProfiler.calibrated(period)))
+    val period = TimeUnit.MICROSECONDS.toNanos(Profilers.positiveOption(options, "period", 50))
+    val threshold =
+      if options.contains("threshold") then
+        TimeUnit.MICROSECONDS.toNanos(Profilers.positiveOption(options, "threshold", 0))
+      else PausesProfiler.calibrated(period)
+    new PausesProfiler.Session(period, threshold)
 
 object PausesProfiler:
 
