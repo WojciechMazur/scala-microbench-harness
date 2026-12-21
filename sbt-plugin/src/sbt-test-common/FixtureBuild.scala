@@ -157,7 +157,7 @@ object FixtureBuild:
 
   private val SucceededMarker = "fixtureCommandSucceeded"
 
-  val isLinux: Boolean = System.getProperty("os.name", "").toLowerCase.contains("linux")
+  val isLinux: Boolean = scala.util.Properties.isLinux
 
   private def rows(state: State): Seq[(String, String)] =
     val structure = Project.extract(state).structure
