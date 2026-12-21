@@ -91,10 +91,10 @@ object ProfilerChecks:
   /** Platforms whose profiler results are checked. */
   private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
 
-  /** Each checked platform's result file `name` among `on`, with SMH's JVM result when the JVM is among them. */
+  /** Each checked platform's result file `name` among `on`, and SMH's JVM result when the JVM runs. */
   private def resultFiles(root: File, name: String, on: Set[String] = platforms.toSet): Seq[(String, File)] =
     platforms.filter(on).map(p => p -> root / "run" / p / name) ++
-      Option.when(platforms.contains("jvm") && on("jvm"))("smh-jvm" -> smhResult(root, name))
+      Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, name))
 
   /** Reads one result file, keeps it for CI and logs its metrics. */
   private def load(kind: String, platform: String, file: File, log: Logger): Vector[Run] =
@@ -192,17 +192,14 @@ object ProfilerChecks:
       val log = streams.value.log
       // Upstream JMH 1.37 probes perf with its default metrics, which fail where the PMU lacks topdown events, as on
       // CI's virtual machines; SMH's JVM harness is checked instead.
-      val files = platforms.filter(Set("native")).map(p => p -> root / "run" / p / "perfnorm.json") ++
-        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "perfnorm.json"))
-      for (platform, file) <- files do checkPerfNorm(platform, load("perfnorm", platform, file, log), log)
+      for (platform, file) <- resultFiles(root, "perfnorm.json", Set("native")) do
+        checkPerfNorm(platform, load("perfnorm", platform, file, log), log)
     },
     verifyStackProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
       // Upstream JMH prints its stack profile on the console only; SMH also writes it into the text report.
-      val reports = platforms.filter(Set("native", "js")).map(p => p -> root / "run" / p / "stack.txt") ++
-        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "stack.txt"))
-      for (platform, file) <- reports do
+      for (platform, file) <- resultFiles(root, "stack.txt", Set("native", "js")) do
         val report = IO.read(file)
         IO.copyFile(file, evidence / s"stack-$platform.txt")
         val share = hotShare(platform, report)
