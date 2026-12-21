@@ -23,6 +23,9 @@ package microbench.runtime
 object ProfileReport:
   val top = 10
 
+  /** The label of `perfasm` profiles, rendered as annotated disassembly rather than as stacks. */
+  val AssemblyLabel = "asm"
+
   def render(benchmark: String, label: String, details: Vector[(String, Double)]): String =
     val total = details.map(_._2).sum
     def percent(value: Double, of: Double): String = f"${100 * value / of}%5.1f%%"
@@ -82,7 +85,7 @@ object ProfileReport:
     results.flatMap { run =>
       val name = run.descriptor.name + run.parameters.toVector.sorted.map((k, v) => s" [$k=$v]").mkString
       run.profileDetails.map { (label, details) =>
-        if label == "asm" then renderAssembly(name, details) else render(name, label, details)
+        if label == AssemblyLabel then renderAssembly(name, details) else render(name, label, details)
       }
     }.mkString("\n")
 

@@ -105,16 +105,7 @@ object OsStackProfiler extends Profiler:
     def announces: Boolean = false
 
     def command(pid: Long, periodMillis: Int, output: Path): Vector[String] =
-      Vector(
-        "perf",
-        "record",
-        "-F",
-        math.max(1, 1000 / periodMillis).toString,
-        "-p",
-        pid.toString,
-        "-o",
-        output.toString
-      )
+      Samplers.perfRecord(pid, math.max(1, 1000 / periodMillis), output)
 
     def report(output: Path): Vector[(String, Double)] =
       val (status, text) = Samplers.run(
@@ -133,8 +124,6 @@ object OsStackProfiler extends Profiler:
       )
       require(status == 0, "perf report failed:\n" + text)
       parsePerfReport(text)
-
-  end LinuxPerf
 
   /** Lines such as `        sin  (in libsystem_m.dylib)        301`. */
   def parseSample(text: String): Vector[(String, Double)] =

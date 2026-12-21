@@ -36,21 +36,13 @@ final class AsmProfiler(executable: => String) extends Profiler:
   override def unsupported: Option[String] = Backend.default.left.toOption
 
   override def options: Vector[(String, String)] = Vector(
-    "backend" -> s"sampler: ${Backend.all.map(_.name).mkString(", ")}; the platform's own by default",
     "top" -> "hottest functions to annotate, 5 by default",
     "frequency" -> "samples per second, 997 by default"
   )
 
   def session(options: Map[String, String], threads: Int): ProfilerSession =
-    val backend = options.get("backend") match
-      case None       => Backend.default.toOption.get
-      case Some(name) =>
-        Backend.all.find(_.name == name).getOrElse(
-          throw new IllegalArgumentException(
-            s"Unknown perfasm backend $name; backends: ${Backend.all.map(_.name).mkString(", ")}"
-          )
-        )
-    backend.missing.foreach(reason => throw new IllegalArgumentException(s"perfasm backend ${backend.name}: $reason"))
+    // Each backend runs on one system only, and lookup has rejected a missing one.
+    val backend = Backend.default.toOption.get
     val top = Profilers.positiveOption(options, "top", 5)
     val frequency = Profilers.positiveOption(options, "frequency", 997)
     val binary = executable
@@ -58,8 +50,6 @@ final class AsmProfiler(executable: => String) extends Profiler:
       protected def command(pid: Long, output: Path): Vector[String] = backend.command(pid, frequency, output)
       protected def report(output: Path, operations: Long): Vector[ProfilerResult] =
         annotate(backend.samples(output, binary), top, binary)
-
-end AsmProfiler
 
 object AsmProfiler:
 
@@ -69,8 +59,6 @@ object AsmProfiler:
   final case class Instruction(offset: Long, text: String)
 
   sealed trait Backend:
-    def name: String
-
     /** What is missing to run, or `None`. */
     def missing: Option[String]
 
@@ -81,7 +69,6 @@ object AsmProfiler:
     def samples(output: Path, executable: String): Vector[(Pc, Long)]
 
   object Backend:
-    val all: Vector[Backend] = Vector(DTrace, Perf)
 
     lazy val default: Either[String, Backend] =
       if Samplers.isMac then DTrace.missing.toLeft(DTrace)
@@ -95,7 +82,6 @@ object AsmProfiler:
     * `dtraceasm`, it needs root: run the benchmark with sudo, or allow `sudo -n /usr/sbin/dtrace`.
     */
   object DTrace extends Backend:
-    def name: String = "dtrace"
     def announces: Boolean = true
 
     lazy val missing: Option[String] =
@@ -116,12 +102,11 @@ object AsmProfiler:
 
   /** Linux: `perf record` of cycles, read back with `perf script`. */
   object Perf extends Backend:
-    def name: String = "perf"
     def announces: Boolean = false
     def missing: Option[String] = Samplers.perfMissing
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String] =
-      Vector("perf", "record", "-F", frequency.toString, "-p", pid.toString, "-o", output.toString)
+      Samplers.perfRecord(pid, frequency, output)
 
     def samples(output: Path, executable: String): Vector[(Pc, Long)] =
       val (status, text) = Samplers.run("perf", "script", "-i", output.toString, "-F", "ip,sym,symoff,dso")
@@ -172,7 +157,7 @@ object AsmProfiler:
     */
   def annotate(samples: Vector[(Pc, Long)], top: Int, executable: String): Vector[ProfilerResult] =
     def result(symbol: String, offset: Long, text: String, count: Long) = ProfilerResult(
-      "asm",
+      ProfileReport.AssemblyLabel,
       count.toDouble,
       "samples",
       AggregationPolicy.SUM,
