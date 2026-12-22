@@ -17,6 +17,7 @@
  */
 package microbench.runtime
 
+import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.*
 
 class ControlFields:
@@ -77,7 +78,7 @@ object Platform extends ProcessPlatform:
   def workerCommand(suite: String, descriptor: Descriptor): Seq[String] = Seq(executable)
 
   override def temporaryDirectory: java.nio.file.Path =
-    if !scala.scalanative.meta.LinktimeInfo.isWindows then super.temporaryDirectory
+    if !LinktimeInfo.isWindows then super.temporaryDirectory
     else
       Zone {
         val capacity = 4 * 261
@@ -89,7 +90,7 @@ object Platform extends ProcessPlatform:
 
   /** On Windows, `main` receives its arguments in the ANSI code page: read them again as Unicode. */
   override def commandLine(args: Array[String]): Array[String] =
-    if !scala.scalanative.meta.LinktimeInfo.isWindows then args
+    if !LinktimeInfo.isWindows then args
     else
       val count = stackalloc[CInt]()
       val arguments = Native.arguments(count)
@@ -109,22 +110,28 @@ object Platform extends ProcessPlatform:
 
   def description: String = "Scala Native"
 
+  override protected def allocationUnsupportedReason: String =
+    "the garbage collector was built without metrics (GarbageCollectorConfig.withMetricsEnabled(false))"
+
+  override protected def collectionUnsupported: Option[String] = Option.when(
+    LinktimeInfo.garbageCollector == "none"
+  )("the none garbage collector never collects")
+
   override def buildWarnings: Seq[String] =
     Option
-      .when(!scala.scalanative.meta.LinktimeInfo.releaseMode)(
+      .when(!LinktimeInfo.releaseMode)(
         "Built in debug mode; use a release mode, such as `//> using nativeMode release-full` with scala-cli"
       )
       .toSeq
 
   override def validate(config: Configuration): Unit =
     require(
-      config.threads == 1 || scala.scalanative.meta.LinktimeInfo.isMultithreadingEnabled,
+      config.threads == 1 || LinktimeInfo.isMultithreadingEnabled,
       "Multiple benchmark threads need Scala Native multithreading; enable it or use -t 1"
     )
 
   /** Link-time configuration. The exact release mode, LTO and clang options are only known to the build tool. */
   override def defaultBuildInfo: Seq[(String, String)] =
-    import scala.scalanative.meta.LinktimeInfo
     Seq(
       "scalaNativeVersion" -> LinktimeInfo.runtimeVersion,
       "mode" -> (if LinktimeInfo.releaseMode then "release" else "debug"),

@@ -54,9 +54,11 @@ private[runtime] object PublicResults:
       label,
       statistics,
       run.unit,
-      if run.metricKind == "EVENTS" || (worker && run.mode == Mode.Throughput) then AggregationPolicy.SUM
-      else AggregationPolicy.AVG,
-      scalar = run.metricKind == "EVENTS",
+      run.scalar.fold(
+        if run.summed || (worker && run.mode == Mode.Throughput) then AggregationPolicy.SUM
+        else AggregationPolicy.AVG
+      )(_._1),
+      scalar = run.metricKind == "EVENTS" || run.scalar.nonEmpty,
       derivative = run.metricKind == "DERIVATIVE"
     )
 

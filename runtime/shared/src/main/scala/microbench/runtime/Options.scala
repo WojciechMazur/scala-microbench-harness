@@ -36,6 +36,7 @@ final case class Options(
     output: Option[String] = None,
     failOnError: Boolean = false,
     listFormats: Boolean = false,
+    listProfilers: Boolean = false,
     consoleOutput: Option[String] = None,
     verbosity: String = "NORMAL",
     warmupMode: String = "INDI",
@@ -98,7 +99,12 @@ final case class Options(
       unit = overrides.get("-tu").fold(default.unit)(Options.unit),
       parameterOrder = default.parameterOrder ++ overrides.collect {
         case (key, value) if key.startsWith("-parameterOrder.") => key.stripPrefix("-parameterOrder.") -> value.toInt
-      }
+      },
+      profilers = default.profilers ++
+        overrides.toVector
+          .collect { case (key, value) if key.startsWith("-prof.") => key.stripPrefix("-prof.").toInt -> value }
+          .sortBy(_._1)
+          .map(_._2)
     )
     require(c.parameterOrder.values.forall(_ >= 0), "Invalid parameter ordinal")
     require(
@@ -157,6 +163,8 @@ object Options:
       | -wmb <regex>       Additional warmup-only benchmark filters
       | -v SILENT|NORMAL|EXTRA  Human-readable output detail
       | -o <path>          Human-readable output file
+      | -prof <profiler>  Profile with name[:key=value;...], repeatable
+      | -lprof            List profilers
       | -lrf              List result formats
       | -e <regex>        Exclude benchmarks
       | -rf <format>      Result format: ${Reports.formats.mkString(", ")}
@@ -203,7 +211,8 @@ object Options:
       val key = args(i)
       def argument(): String =
         i += 1; require(i < args.length, s"Missing argument for $key"); args(i)
-      if key.startsWith("-") && !Set("-e", "-p", "-bm", "-wmb", "--suite", "-l", "-lp", "-lrf", "-h", "--help")(key)
+      if key.startsWith("-") &&
+        !Set("-e", "-p", "-bm", "-wmb", "--suite", "-l", "-lp", "-lrf", "-lprof", "-prof", "-h", "--help")(key)
       then
         require(scalars.add(key), s"Repeated option: $key")
       key match
@@ -218,7 +227,13 @@ object Options:
           val value = argument()
           require(Set("SILENT", "NORMAL", "EXTRA")(value), "Expected SILENT, NORMAL or EXTRA verbosity")
           options = options.copy(verbosity = value)
-        case "-lrf"    => options = options.copy(listFormats = true)
+        case "-lrf"   => options = options.copy(listFormats = true)
+        case "-lprof" => options = options.copy(listProfilers = true)
+        case "-prof"  =>
+          val spec = argument()
+          Profilers.lookup(spec)
+          val index = options.overrides.keys.count(_.startsWith("-prof."))
+          options = options.copy(overrides = options.overrides.updated("-prof." + index, spec))
         case "-l"      => options = options.copy(list = true)
         case "-lp"     => options = options.copy(list = true, listParameters = true)
         case "--suite" =>
