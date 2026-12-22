@@ -68,7 +68,9 @@ final case class RunResult(
       profilerResults
   }
 
-  /** Profiler results aggregated over all measured iterations, as JMH's `ScalarResult`. */
+  /** Profiler results aggregated over all measured iterations, as JMH's `ScalarResult`. Profiles with details are
+    * reported as text, see [[profileDetails]].
+    */
   private lazy val profilerResults: Vector[(String, RunResult)] =
     if forks.forall(_.forall(_.profiles.isEmpty)) then Vector.empty
     else profilerSecondaries
@@ -76,7 +78,7 @@ final case class RunResult(
   private def profilerSecondaries: Vector[(String, RunResult)] =
     // Each iteration's results by label, unit and policy.
     val indexed = forks.map(_.map { iteration =>
-      iteration -> iteration.profiles.iterator.map(p => (p.label, p.unit, p.policy) -> p).toMap
+      iteration -> iteration.profiles.iterator.filter(_.detail.isEmpty).map(p => (p.label, p.unit, p.policy) -> p).toMap
     })
     indexed.flatten.flatMap(_._2.keys).distinct.sortBy(_._1).map { case key @ (label, unit, policy) =>
       val observations = indexed.map(_.flatMap { case (iteration, profiles) =>
@@ -90,6 +92,15 @@ final case class RunResult(
         statisticsOverride = Some(Statistics(observations.flatten.map(_.score -> 1L))),
         scalar = Some(policy -> unit)
       )
+    }
+
+  /** Profiles with details, such as sampled stacks, summed over every measured iteration: label -> details with their
+    * totals, largest first.
+    */
+  lazy val profileDetails: Vector[(String, Vector[(String, Double)])] =
+    val detailed = forks.flatten.flatMap(_.profiles).filter(_.detail.nonEmpty)
+    detailed.groupBy(_.label).toVector.sortBy(_._1).map { (label, profiles) =>
+      label -> profiles.groupMapReduce(_.detail)(_.value)(_ + _).toVector.sortBy((detail, total) => (-total, detail))
     }
 
   private def percentileResults(prefix: String): Vector[(String, RunResult)] =

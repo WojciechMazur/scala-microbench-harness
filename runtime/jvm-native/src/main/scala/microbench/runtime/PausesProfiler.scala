@@ -66,46 +66,30 @@ object PausesProfiler:
       samples += 1
     largest
 
-  final class Session(period: Long, threshold: Long) extends ProfilerSession:
-    @volatile private var running = false
-    private var detector: Thread = null
-    // Written by the detector only; read after it is joined.
+  final class Session(period: Long, threshold: Long)
+      extends BackgroundThreadSession("microbench-pauses", Thread.MAX_PRIORITY):
+    // Written by the detector only; read after it stops.
     private val pauses = ArrayBuffer.empty[Long]
+    private var last = 0L
 
-    override def iterationStart(measurement: Boolean): Unit =
+    protected def reset(): Unit =
       pauses.clear()
-      running = true
-      detector = new Thread(() => detect(), "microbench-pauses")
-      detector.setDaemon(true)
-      detector.setPriority(Thread.MAX_PRIORITY)
-      detector.start()
+      last = 0L
 
-    private def detect(): Unit =
-      var last = System.nanoTime()
-      while running do
-        LockSupport.parkNanos(period)
-        val now = System.nanoTime()
-        val late = now - last - period
-        if late > threshold then pauses += late + period / 2
-        last = now
+    protected def step(): Unit =
+      // The clock starts on the detector, so that starting the thread is no pause.
+      if last == 0L then last = System.nanoTime()
+      LockSupport.parkNanos(period)
+      val now = System.nanoTime()
+      val late = now - last - period
+      if late > threshold then pauses += late + period / 2
+      last = now
 
-    private def stopDetector(): Unit =
-      running = false
-      if detector != null then detector.join()
-      detector = null
-
-    def iterationStop(allOperations: Long): Vector[ProfilerResult] =
-      stopDetector()
+    protected def results(allOperations: Long): Vector[ProfilerResult] =
       val millis = pauses.toVector.map(_ / 1e6)
       Vector(
         ProfilerResult("pauses", millis.sum, "ms", AggregationPolicy.SUM),
         ProfilerResult("pauses.count", millis.size.toDouble, "#", AggregationPolicy.SUM)
       ) ++ Option.when(millis.nonEmpty)(ProfilerResult("pauses.max", millis.max, "ms", AggregationPolicy.MAX))
-
-    override def trialStop(): Map[Int, Vector[ProfilerResult]] =
-      stopDetector()
-      Map.empty
-
-  end Session
 
 end PausesProfiler

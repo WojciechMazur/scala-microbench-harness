@@ -48,7 +48,7 @@ object Platform extends ProcessPlatform:
 
   def description: String = "JVM (" + System.getProperty("java.vm.name", "unknown") + ")"
   override def metadataSection: String = "jvmBackend"
-  override def profilers: Vector[Profiler] = super.profilers :+ CompilerProfiler
+  override def profilers: Vector[Profiler] = super.profilers ++ Vector(CompilerProfiler, StackProfiler)
   override def runtimeVersion: String = System.getProperty("java.vm.version", "unknown")
 
   override def defaultBuildInfo: Seq[(String, String)] = Seq(
