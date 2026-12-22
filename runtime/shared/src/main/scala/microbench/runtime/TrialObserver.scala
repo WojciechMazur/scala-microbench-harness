@@ -51,11 +51,16 @@ object TrialObserver:
       mode: org.openjdk.jmh.annotations.Mode,
       configuration: Configuration,
       iteration: Int,
-      workers: Vector[RawResult]
+      workers: Vector[RawResult],
+      profiles: Vector[ProfilerResult]
   ): Unit =
     val warmup = iteration < configuration.warmupIterations
     invoke(
-      observer.iterationResult(warmup, index(configuration, iteration), result(mode, configuration, warmup, workers))
+      observer.iterationResult(
+        warmup,
+        index(configuration, iteration),
+        result(mode, configuration, warmup, workers).copy(profiles = profiles)
+      )
     )
 
   private[runtime] def result(

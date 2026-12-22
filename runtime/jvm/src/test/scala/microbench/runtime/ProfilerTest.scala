@@ -1,0 +1,121 @@
+package microbench.runtime
+
+import java.nio.file.Files
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.results.AggregationPolicy
+import org.openjdk.jmh.results.AggregationPolicy.{AVG as Avg, MAX as Max, SUM as Sum}
+
+/** Allocates one `long[16]` per operation: 144 bytes with a 16-byte array header. */
+object AllocatingSuite extends Suite:
+  @volatile var sink: AnyRef = null
+
+  def metadata(): Array[BenchmarkMetadata] = Array(
+    BenchmarkMetadata(
+      "profilers.Allocating.run",
+      Vector(Mode.AverageTime),
+      Vector(StateDefinition(0, shared = false, Vector.empty, Vector.empty))
+    )
+  )
+
+  def instantiate(state: Int): AnyRef = new Object
+  def assign(state: Int, target: AnyRef, parameter: String, value: String): Unit = ()
+  def setup(state: Int, level: Int, target: AnyRef, environment: Environment): Unit = ()
+  def teardown(state: Int, level: Int, target: AnyRef, environment: Environment): Unit = ()
+
+  def measure(benchmark: Int, environment: Environment, control: IterationControl): RawResult =
+    Loops.run(control, environment.sampling, false, { sink = new Array[Long](16) }, (), (), control.notifyControl)
+
+class ProfilerTest:
+
+  private def iteration(profiles: ProfilerResult*): IterationResult =
+    IterationResult(1.0, Vector(RawResult(10, 10, new SampleBuffer)), profiles = profiles.toVector)
+
+  @Test def profilersAreParsedAndCrossTheForkBoundary(): Unit =
+    val options = Options.parse(Array("-prof", "gc", "-prof", "gc:alloc=false"))
+    val c = options.configuration(Configuration())
+    assertEquals(Vector("gc", "gc:alloc=false"), c.profilers)
+    // Forks receive the resolved configuration as overrides.
+    val forked = Options(overrides = Configuration.overrides(c)).configuration(Configuration())
+    assertEquals(c.profilers, forked.profilers)
+    assertTrue(WarmupRequest.configuration(c).profilers.isEmpty)
+    assertEquals(("gc", Map("alloc" -> "false", "x" -> "true")), Profilers.parse("gc:alloc=false;x"))
+
+  @Test def unknownProfilersAndOptionsAreRejected(): Unit =
+    def rejected(spec: String): String =
+      assertThrows(classOf[IllegalArgumentException], () => Options.parse(Array("-prof", spec))).getMessage
+    assertTrue(rejected("nonexistent").contains("Unknown profiler"))
+    assertTrue(rejected("gc:churn=true").contains("Unknown option churn"))
+    assertTrue(Profilers.listing.contains("gc: GC profiling"))
+
+  @Test def profilerResultsSurviveTheWorkerProtocol(): Unit =
+    val path = Files.createTempFile("benchmark-profiles", ".bin")
+    try
+      val results = Vector(
+        iteration(ProfilerResult("gc.count", 2, "counts", Sum), ProfilerResult("λ", Double.NaN, "B/op", Max))
+      )
+      Main.writeResults(path, results)
+      val read = Main.readResults(path)
+      assertEquals(results.head.profiles.map(_.label), read.head.profiles.map(_.label))
+      assertTrue(read.head.profiles(1).value.isNaN)
+      assertEquals(results.head.profiles.head, read.head.profiles.head)
+    finally Files.deleteIfExists(path)
+
+  @Test def secondaryResultsAggregateAsJmhScalarResults(): Unit =
+    val d = Descriptor.of(0, AllocatingSuite.metadata()(0))
+    val forks = Vector(
+      Vector(
+        iteration(ProfilerResult("gc.count", 2, "counts", Sum), ProfilerResult("gc.alloc.rate.norm", 10, "B/op", Avg)),
+        iteration(ProfilerResult("gc.count", 0, "counts", Sum), ProfilerResult("gc.alloc.rate.norm", 12, "B/op", Avg))
+      ),
+      Vector(
+        iteration(
+          ProfilerResult("gc.count", 3, "counts", Sum),
+          ProfilerResult("gc.alloc.rate.norm", 14, "B/op", Avg),
+          ProfilerResult("gc.time", 7, "ms", Max)
+        )
+      )
+    )
+    val run = RunResult(d, Mode.AverageTime, d.configuration, Map.empty, forks, ClockCalibration(1, 1))
+    val secondary = run.secondaryResults.toMap
+    assertEquals(Vector("gc.alloc.rate.norm", "gc.count", "gc.time"), run.secondaryResults.map(_._1))
+    val count = secondary("gc.count")
+    assertEquals(5.0, count.score, 0.0)
+    assertTrue(count.scoreError.isNaN)
+    assertEquals("counts", count.unit)
+    assertEquals("profilers.Allocating.run:gc.count", count.descriptor.name)
+    // MAX: no error.
+    assertEquals(7.0, secondary("gc.time").score, 0.0)
+    assertTrue(secondary("gc.time").scoreError.isNaN)
+    assertEquals(1L, secondary("gc.time").statistics.count)
+    val norm = secondary("gc.alloc.rate.norm")
+    assertEquals(12.0, norm.score, 1e-12)
+    assertEquals("B/op", norm.unit)
+    assertTrue(norm.scoreError > 0)
+    val json = Reports.json(Vector(run))
+    assertTrue(json, json.contains("\"gc.count\":{\"score\":5.0"))
+
+  end secondaryResultsAggregateAsJmhScalarResults
+
+  @Test def everyWorkerThreadsAllocationIsCounted(): Unit =
+    val d = Descriptor.of(0, AllocatingSuite.metadata()(0))
+    for threads <- Vector(1, 3) do
+      val c = d.configuration.copy(
+        warmupIterations = 1,
+        measurementIterations = 2,
+        warmupNanos = 50000000L,
+        measurementNanos = 50000000L,
+        threads = threads,
+        profilers = Vector("gc")
+      )
+      val results = Execution.trial(AllocatingSuite, d, Mode.AverageTime, c, Map.empty)
+      assertEquals(2, results.size)
+      results.foreach { result =>
+        val norm = result.profiles.find(_.label == "gc.alloc.rate.norm").get.value
+        assertEquals(s"$threads threads", 144.0, norm, 0.5)
+        assertTrue(result.profiles.exists(p => p.label == "gc.count" && p.value >= 0))
+      }
+
+end ProfilerTest
