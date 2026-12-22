@@ -31,6 +31,33 @@ private[runtime] object BenchmarkOutput:
   def capture[A](body: => A): A = current.withValue(Some(console))(body)
   def user[A](body: => A): A = current.value.fold(body)(streams => withConsole(streams)(body))
 
+  /** The console scope of the caller, for asynchronous continuations that run outside its dynamic extent. */
+  final class Scope private[BenchmarkOutput] (streams: Option[Streams], console: Streams):
+    def apply[A](body: => A): A = current.withValue(streams)(withConsole(console)(body))
+
+  def scope(): Scope = new Scope(current.value, console)
+
+  /** [[worker]] for a fork whose work continues after `body` returns: the streams stay bound until `body` calls the
+    * release function it is given, which may happen before `body` returns. Continuations re-enter the scope with
+    * [[scope]].
+    */
+  def workerAsync(out: PrintStream, err: PrintStream, reporting: Streams)(body: (() => Unit) => Unit): Unit =
+    val priorOut = System.out
+    val priorErr = System.err
+    var released = false
+    def release(): Unit = if !released then
+      released = true
+      System.setOut(priorOut)
+      System.setErr(priorErr)
+      try out.close()
+      finally err.close()
+    System.setOut(out)
+    System.setErr(err)
+    try current.withValue(Some(Streams(out, err)))(withConsole(reporting)(body(() => release())))
+    catch
+      case error: Throwable =>
+        release(); throw error
+
   /** A fork owns these streams; OS startup/foreign-code output remains on the original descriptors. */
   def worker[A](out: PrintStream, err: PrintStream, reporting: Streams)(body: => A): A =
     val priorOut = System.out
@@ -43,3 +70,5 @@ private[runtime] object BenchmarkOutput:
       System.setErr(priorErr)
       try out.close()
       finally err.close()
+
+end BenchmarkOutput

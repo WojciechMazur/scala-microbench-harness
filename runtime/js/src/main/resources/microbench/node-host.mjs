@@ -167,6 +167,13 @@ if (argv[0] === '--supervise') {
     for (const descriptor of [...userOutput, ...workerOutputs])
       if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch { /* process owns these handles */ }
   });
+  // An asynchronous benchmark whose result never completes leaves nothing for the event loop to run.
+  let workerCompleted = false;
+  if (args[0] === '--benchmark-worker-v3') process.on('beforeExit', () => {
+    if (workerCompleted || process.exitCode) return;
+    console.error('Benchmark fork ended without a result: an @AsyncBenchmark result never completed');
+    process.exitCode = 1;
+  });
   let consoleWriter;
   let consoleWriterFailed = false;
   const validateOutput = file => {
@@ -344,6 +351,7 @@ if (argv[0] === '--supervise') {
     complete(text) {
       if (!process.env.SCALA_BENCHMARK_RESULT) throw new Error('Missing worker result path');
       fs.writeFileSync(process.env.SCALA_BENCHMARK_RESULT, text, 'utf8');
+      workerCompleted = true;
     },
     fork(request, timeoutNanos) {
       if (userOutput.some(descriptor => descriptor !== undefined))

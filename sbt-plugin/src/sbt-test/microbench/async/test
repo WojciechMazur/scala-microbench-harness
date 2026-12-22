@@ -1,0 +1,23 @@
+# Awaited results on every platform: upstream JMH refuses them on the JVM, SMH's JVM harness runs them.
+> on jvm Jmh/run SyncBenchmarks -wi 0 -i 1 -r 10ms -f 1 -foe true
+> failing jvm Jmh/run FutureBenchmarks -wi 0 -i 1 -r 10ms -f 1
+> failing jvm Jmh/run .*Benchmarks -wi 0 -i 1 -r 10ms -f 1
+> on native,js,wasm Jmh/run (Future|Promise)Benchmarks -wi 1 -w 100ms -i 2 -r 200ms -f 1 -foe true -rf json -rff async.json
+> smh/run FutureBenchmarks -wi 1 -w 100ms -i 2 -r 200ms -f 1 -foe true -rf json -rff async.json
+> on native,js,wasm verifyAsync
+> smh/verifyAsync
+
+# Every mode, invocation fixtures and bulk warmups.
+> on native,js,wasm Jmh/run ModeBenchmarks -wm BULK -wi 1 -w 50ms -i 1 -r 100ms -f 1 -foe true -rf json -rff modes.json
+> smh/run ModeBenchmarks -wm BULK -wi 1 -w 50ms -i 1 -r 100ms -f 1 -foe true -rf json -rff modes.json
+> on native,js,wasm verifyAsyncModes
+> smh/verifyAsyncModes
+
+# A failed result fails the benchmark; one that never completes times out.
+> failing native,js,wasm Jmh/run FailingBenchmarks.failed -wi 0 -i 1 -r 10ms -f 1 -foe true
+-> smh/run FailingBenchmarks.failed -wi 0 -i 1 -r 10ms -f 1 -foe true
+> failing native,js,wasm Jmh/run FailingBenchmarks.never -wi 0 -i 1 -r 10ms -to 2s -f 1 -foe true
+-> smh/run FailingBenchmarks.never -wi 0 -i 1 -r 10ms -to 2s -f 1 -foe true
+
+# Scala.js cannot wait for a result in process.
+> failing js,wasm Jmh/run FutureBenchmarks.completed -wi 0 -i 1 -r 10ms -f 0 -foe true

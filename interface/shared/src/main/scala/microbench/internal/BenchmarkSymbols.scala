@@ -19,7 +19,7 @@ package microbench.internal
 
 import scala.quoted.*
 
-import microbench.{Platform, Platforms}
+import microbench.{AsyncBenchmark, AsyncResult, Platform, Platforms}
 import org.openjdk.jmh.annotations.{Benchmark, Group}
 
 /** Annotation queries shared by the inventory macro and the Native/JS harness macro.
@@ -225,6 +225,90 @@ class BenchmarkSymbols[Q <: Quotes](using val quotes: Q):
     if result.allowed.isEmpty then
       fail(s"Empty effective @Platforms intersection for group ${groupName(members.head)}", cls)
     result
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Asynchronous benchmarks
+  // ---------------------------------------------------------------------------------------------------------------
+
+  /** Where the [[AsyncResult]] of an asynchronous benchmark comes from. */
+  enum AsyncAdapter:
+    /** A `given` member of the benchmark class, selected on the benchmark instance. */
+    case Member(symbol: Symbol)
+
+    /** A `given` of the companion object, or an instance found by implicit search. */
+    case Static(term: Term)
+
+  def isAsync(method: Symbol): Boolean = overridden(method).exists(annotation[AsyncBenchmark](_).nonEmpty)
+
+  private def resultOf(cls: Symbol, method: Symbol): TypeRepr =
+    def loop(tpe: TypeRepr): TypeRepr = tpe match
+      case method: MethodType => loop(method.resType)
+      case poly: PolyType     => loop(poly.resType)
+      case byName: ByNameType => loop(byName.underlying)
+      case other              => other
+    loop(cls.typeRef.memberType(method))
+
+  private def adapterType(result: TypeRepr): TypeRepr = TypeRepr.of[AsyncResult[Any]] match
+    case AppliedType(constructor, _) => constructor.appliedTo(result)
+    case other                       => other
+
+  /** Parameterless `given` members of `owner`, including inherited ones, whose type conforms to `wanted`. */
+  private def givens(owner: Symbol, prefix: TypeRepr, wanted: TypeRepr): List[Symbol] =
+    owner.typeRef.baseClasses
+      .flatMap(_.declarations)
+      .filter(member => member.isTerm && member.flags.is(Flags.Given))
+      .distinct
+      .filter { member =>
+        prefix.memberType(member) match
+          case _: MethodType | _: PolyType => false
+          case byName: ByNameType          => byName.underlying <:< wanted
+          case other                       => other <:< wanted
+      }
+
+  /** The [[AsyncResult]] for the result type of `method`: a `given` of the benchmark class, then of its companion
+    * object, then implicit search, which includes the instances built into [[AsyncResult]].
+    */
+  def asyncAdapter(cls: Symbol, method: Symbol): Option[AsyncAdapter] =
+    val wanted = adapterType(resultOf(cls, method))
+    def unique(found: List[Symbol], where: String): Option[Symbol] = found match
+      case Nil           => None
+      case single :: Nil => Some(single)
+      case several       =>
+        fail(s"Ambiguous AsyncResult givens in $where: ${several.map(_.name).mkString(", ")}", method)
+    val companion = cls.companionModule
+    unique(givens(cls, cls.typeRef, wanted), cls.name)
+      .map(AsyncAdapter.Member(_))
+      .orElse(
+        Option
+          .when(!companion.isNoSymbol)(companion)
+          .flatMap(module => unique(givens(module.moduleClass, module.termRef, wanted), module.name))
+          .map(instance => AsyncAdapter.Static(Ref(companion).select(instance)))
+      )
+      .orElse(Implicits.search(wanted) match
+        case success: ImplicitSearchSuccess => Some(AsyncAdapter.Static(success.tree))
+        case _                              => None)
+
+  /** Checks an asynchronous benchmark, or warns about a synchronous one whose result could be awaited. */
+  def validateAsync(cls: Symbol, method: Symbol): Option[AsyncAdapter] =
+    val result = resultOf(cls, method)
+    if isAsync(method) then
+      if result =:= TypeRepr.of[Unit] then fail("@AsyncBenchmark methods must return the asynchronous result", method)
+      val adapter = asyncAdapter(cls, method)
+      if adapter.isEmpty then
+        fail(
+          s"@AsyncBenchmark: no AsyncResult[${result.show}] found. Declare a given AsyncResult in the benchmark " +
+            "class, inherit one or declare one in its companion object",
+          method
+        )
+      adapter
+    else
+      if !(result =:= TypeRepr.of[Unit]) && asyncAdapter(cls, method).nonEmpty then
+        report.warning(
+          s"${method.name} returns ${result.show} but is not an @AsyncBenchmark: only creating the result is measured. " +
+            "Add @microbench.AsyncBenchmark to measure until it completes",
+          method.pos.getOrElse(Position.ofMacroExpansion)
+        )
+      None
 
   def validatePlatformTargets(cls: Symbol): Unit =
     cls.declaredFields
