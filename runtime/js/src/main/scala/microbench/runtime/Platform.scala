@@ -46,6 +46,13 @@ class ControlFields:
 
   def done_=(value: Boolean): Unit = stopped = value
 
+  /** [[done]] without the polling stride, for loops whose operations may each take milliseconds. */
+  def expired: Boolean =
+    if !stopped && deadline != 0L && System.nanoTime() - deadline >= 0 then
+      stopped = true
+      notifyControl.stopMeasurement = true
+    stopped
+
 final class Counter:
   private var value = 0
   def get(): Int = value

@@ -69,6 +69,13 @@ object JvmPreflight:
       }
 
     val runnable = selection.selected.filter(_.eligibility.supports(Platform.JVM))
+    // Upstream JMH would consume the returned Future or effect and measure only its creation.
+    val async = (runnable ++ warmups.toVector.flatMap(_.selected)).filter(_.async).map(_.name).distinct
+    if !listing && async.nonEmpty then
+      throw new IllegalArgumentException(
+        s"${async.mkString(", ")}: @AsyncBenchmark benchmarks cannot run on upstream JMH, which does not await " +
+          "results. Run them through microbench.run(args)(suite[...]) on the JVM, or exclude them with -e"
+      )
     Option.when(runnable.nonEmpty) {
       withIncludes(options, exactly(runnable), warmups.map(_.selected).filter(_.nonEmpty).map(exactly))
     }

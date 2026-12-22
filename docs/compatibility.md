@@ -55,6 +55,31 @@ count as one pause; JMH's `pauses` percentiles and `pauses.avg` are not reported
 | Bulk and individual warmup, extra warmup benchmarks | yes | yes | yes |
 | `@Platforms` restrictions | yes | yes | yes |
 
+## Asynchronous benchmarks
+
+An `@AsyncBenchmark` operation lasts from the call of the benchmark method until its result completes. One
+invocation is in flight at a time.
+
+| | JVM (`microbench.run`) | Native | JS / Wasm |
+| --- | --- | --- | --- |
+| Waiting | the benchmark thread parks until completion | as the JVM; needs multithreading | the next invocation starts from the completion callback, without yielding to the event loop |
+| Benchmark threads, groups | any | any | 1 |
+| Forks | any | any | at least 1: an in-process run (`-f 0`) cannot wait |
+| Upstream JMH (`Jmh/run`) | refused | | |
+
+- **What is timed.** The clock is read just before the call and again in the completion callback, and only these
+  spans are added up. The benchmark thread's wake-up after completion, the harness's scheduling of the next
+  invocation and invocation-level fixtures are not measured. Whatever the effect runtime does to run the result and
+  deliver it, such as a thread hop or starting a fiber, is measured; nothing is subtracted, as in JMH. Compare with a
+  baseline benchmark, such as one returning `Future.unit`.
+- **Modes.** All modes and batch sizes work as for synchronous benchmarks. A `SampleTime` sample is one batch of
+  invocations. An iteration ends after the invocation in flight when its time is up.
+- **Failures.** A failed result fails the benchmark as if it had thrown its error. A result that never completes
+  fails the iteration by its timeout (`-to`); on Scala.js, a fork whose event loop runs out of work first fails at
+  once.
+- **Between iterations** on Scala.js, the event loop runs pending tasks, outside the measured time.
+- **Fixtures** (`@Setup`, `@TearDown`) stay synchronous.
+
 ## Running without sbt
 
 `microbench.run(args)(suite[A], suite[B])` runs benchmarks from any build tool, such as scala-cli. Benchmark
@@ -88,4 +113,5 @@ directory, with the same Node.js options.
 | Inner classes needing an outer instance, benchmarks declared in objects | Not supported. |
 | Failures in custom `OutputFormat` callbacks | Fatal; JMH may ignore them. |
 | Failures after a trial has completed | Fatal, as in JMH. |
+| A benchmark returning a `Future` or another awaitable result | Measures creating the result, as JMH does, and is warned about at compile time; `@AsyncBenchmark` awaits it. |
 | Supporting APIs | A subset of `org.openjdk.jmh`; the statistics types do not reproduce Commons Math exceptions. |

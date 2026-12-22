@@ -48,6 +48,15 @@ final class PaddedCounter:
 object Platform extends ProcessPlatform:
   def haltWorker(): Unit = Native.haltWorker()
 
+  /** Without multithreading, `ExecutionContext.global` is a queue that only runs once `main` returns, so the benchmark
+    * thread could never see an asynchronous result complete.
+    */
+  def requireAsyncWaiting(): Unit =
+    require(
+      LinktimeInfo.isMultithreadingEnabled,
+      "@AsyncBenchmark benchmarks need Scala Native multithreading: enable it in nativeConfig"
+    )
+
   override def prepareWorker(): Unit =
     require(Native.prepareWorker() == 0, "Cannot create benchmark worker process group")
 

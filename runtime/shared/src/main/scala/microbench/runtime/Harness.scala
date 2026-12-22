@@ -222,6 +222,10 @@ final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](
     private val shared = mutable.Map.empty[Symbol, Int]
     val holders: Map[Symbol, Int] = eligible.map(method => method -> instantiate(benchmarkClass)).toMap
 
+    /** The result adapters of eligible `@AsyncBenchmark` methods; synchronous ones are checked for a warning. */
+    val adapters: Map[Symbol, AsyncAdapter] =
+      eligible.flatMap(method => validateAsync(benchmarkClass, method).map(method -> _)).toMap
+
     val benchmarkArguments: Map[Symbol, List[Int]] =
       eligible.map(method => method -> stateArguments(method).map(instantiate)).toMap
 
@@ -458,7 +462,8 @@ final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](
         generatedTarget = ${ Expr(benchmarkClass.fullName + ".measure") },
         members = ${ Expr.ofSeq(groupMembers) }.toVector,
         counters = ${ Expr.ofSeq(counterDefinitions) }.toVector,
-        warnings = ${ Expr(ignored) }.toVector
+        warnings = ${ Expr(ignored) }.toVector,
+        async = ${ Expr(members.exists(isAsync)) }
       )
     }
   end metadata
@@ -659,39 +664,79 @@ final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](
       }
       (annotated.nonEmpty, sequence(guarded))
 
+    private val injectedClasses = HarnessMacro.this.infrastructure.keys.toList
+
+    /** States and infrastructure are read once per iteration, not on every invocation of the measured loop. */
+    private def bind(method: Symbol, environment: Expr[Environment])(body: Access => Term): Term =
+      val ids = reachable(method)
+      val direct = Access(environment)
+      val bound = ids.map(direct.state) ++ injectedClasses.map(direct.infrastructure(_).get)
+      ValDef.let(Symbol.spliceOwner, bound) { refs =>
+        body(Access(environment, ids.zip(refs).toMap, injectedClasses.zip(refs.drop(ids.size)).toMap))
+      }
+
+    /** One invocation of an `@AsyncBenchmark`: the call, its result adapter and its invocation fixtures. */
+    private def asyncInvocation(method: Symbol, environment: Expr[Environment]): Expr[AsyncInvocation] =
+      bind(method, environment) { access =>
+        val (hasSetup, setupFixtures) = invocationFixtures(method, true, access)
+        val (hasTeardown, teardownFixtures) = invocationFixtures(method, false, access)
+        val adapter = adapters(method) match
+          case AsyncAdapter.Member(instance) => access.state(holders(method)).select(instance)
+          case AsyncAdapter.Static(term)     => term
+        def subscribe(completion: Expr[microbench.AsyncCompletion]): Expr[Unit] =
+          val invocation = invoke(access.state(holders(method)), method, access, benchmarkArguments(method))
+          Select.overloaded(adapter, "subscribe", Nil, List(invocation, completion.asTerm)).asExprOf[Unit]
+        def consumed(value: Expr[Any]): Expr[Unit] =
+          Select.overloaded(access.blackhole, "consume", Nil, List('{ $value.asInstanceOf[AnyRef] }.asTerm))
+            .asExprOf[Unit]
+        '{
+          new AsyncInvocation:
+            val hasFixtures: Boolean = ${ Expr(hasSetup || hasTeardown) }
+            def setup(): Unit = $setupFixtures
+            def teardown(): Unit = $teardownFixtures
+            def start(completion: microbench.AsyncCompletion): Unit = ${ subscribe('completion) }
+            def consume(value: Any): Unit = ${ consumed('value) }
+        }.asTerm
+      }.asExprOf[AsyncInvocation]
+
+    def asyncInvocations(benchmark: Expr[Int], environment: Expr[Environment]): Expr[AsyncInvocation] =
+      val cases = generatedEntries.flatMap { (head, index) =>
+        val members = groups(groupName(head))
+        Option.when(members.exists(adapters.contains)) {
+          val alternatives = members.zipWithIndex.collect {
+            case (member, subgroup) if adapters.contains(member) => subgroup -> asyncInvocation(member, environment)
+          }
+          index -> choose(subgroup(environment), alternatives, '{ null })
+        }
+      }
+      choose(benchmark, cases, '{ null })
+
     def measure(
         benchmark: Expr[Int],
         environment: Expr[Environment],
         control: Expr[IterationControl]
     ): Expr[RawResult] =
       val unknown = '{ throw new IllegalArgumentException }
-      val injectedClasses = HarnessMacro.this.infrastructure.keys.toList
-      // States and infrastructure are read once per iteration, not on every invocation of the measured loop.
       def loop(method: Symbol): Expr[RawResult] =
-        val ids = reachable(method)
-        val direct = Access(environment)
-        val bound = ids.map(direct.state) ++ injectedClasses.map(direct.infrastructure(_).get)
-        ValDef.let(Symbol.spliceOwner, bound) { refs =>
-          val access = Access(
-            environment,
-            ids.zip(refs).toMap,
-            injectedClasses.zip(refs.drop(ids.size)).toMap
-          )
-          val (hasSetup, setup) = invocationFixtures(method, true, access)
-          val (hasTeardown, teardown) = invocationFixtures(method, false, access)
-          val hasInvocationFixtures = Expr(hasSetup || hasTeardown)
-          '{
-            Loops.run(
-              $control,
-              $environment.sampling,
-              $hasInvocationFixtures,
-              ${ call(method, access) },
-              $setup,
-              $teardown,
-              $environment.notifyControl
-            )
-          }.asTerm
-        }.asExprOf[RawResult]
+        if adapters.contains(method) then
+          '{ AsyncLoops.measure($control, $environment.sampling, ${ asyncInvocation(method, environment) }) }
+        else
+          bind(method, environment) { access =>
+            val (hasSetup, setup) = invocationFixtures(method, true, access)
+            val (hasTeardown, teardown) = invocationFixtures(method, false, access)
+            val hasInvocationFixtures = Expr(hasSetup || hasTeardown)
+            '{
+              Loops.run(
+                $control,
+                $environment.sampling,
+                $hasInvocationFixtures,
+                ${ call(method, access) },
+                $setup,
+                $teardown,
+                $environment.notifyControl
+              )
+            }.asTerm
+          }.asExprOf[RawResult]
       // HotSpot does not compile methods over 8000 bytecodes: give each loop its own method, as JMH does.
       def separate(body: Expr[RawResult]): Expr[RawResult] =
         if HarnessPlatform.jvm then '{ def measured(): RawResult = $body; measured() } else body
@@ -727,6 +772,8 @@ final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](
           ${ generator.resetAuxiliary('benchmark, 'environment) }
         override def auxiliary(benchmark: Int, environment: Environment): Array[Double] =
           ${ generator.auxiliary('benchmark, 'environment) }
+        override def asyncInvocation(benchmark: Int, environment: Environment): AsyncInvocation =
+          ${ generator.asyncInvocations('benchmark, 'environment) }
         @noinline @HarnessPlatform.boundary
         def measure(benchmark: Int, environment: Environment, control: IterationControl): RawResult =
           ${ generator.measure('benchmark, 'environment, 'control) }

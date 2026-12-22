@@ -17,5 +17,9 @@
  */
 package microbench.internal
 
-/** A benchmark, or benchmark group, by its canonical name and the platforms it may run on. */
-final case class InventoryEntry(name: String, eligibility: Eligibility)
+/** A benchmark, or benchmark group, by its canonical name and the platforms it may run on.
+  *
+  * @param async
+  *   whether a member is an `@AsyncBenchmark`, which upstream JMH cannot run
+  */
+final case class InventoryEntry(name: String, eligibility: Eligibility, async: Boolean = false)
