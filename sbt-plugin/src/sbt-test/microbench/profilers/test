@@ -13,3 +13,7 @@
 > smh/run Pauses -prof pauses -wi 1 -i 3 -w 300ms -r 500ms -f 1 -foe true -rf json -rff pauses.json
 > failing js,wasm Jmh/run AllocationFree -prof pauses -wi 0 -i 1 -r 10ms -f 1
 > verifyPausesProfiler
+> on jvm,js Jmh/run Deopts -prof comp -wi 1 -i 3 -w 300ms -r 300ms -f 1 -foe true -rf json -rff comp.json
+> smh/run Deopts -prof comp -wi 1 -i 3 -w 300ms -r 300ms -f 1 -foe true -rf json -rff comp.json
+> failing native,wasm Jmh/run DeoptsStable -prof comp -wi 0 -i 1 -r 10ms -f 1
+> verifyCompProfiler

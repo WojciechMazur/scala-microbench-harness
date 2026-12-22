@@ -82,3 +82,46 @@ class Pauses:
     Thread.sleep(5)
 
   @Benchmark def sleep(): Unit = Thread.sleep(1)
+
+/** Known answer for `-prof comp` on Node.js: a call that V8 optimizes for its only receiver class so far, until the
+  * second measurement iteration (with one warmup iteration) brings a second class, which deoptimizes it.
+  */
+trait Shape:
+  def area: Double
+
+final class Square(side: Double) extends Shape:
+  def area: Double = side * side
+
+final class Circle(radius: Double) extends Shape:
+  def area: Double = 3.14159 * radius * radius
+
+@State(Scope.Thread)
+@BenchmarkMode(Array(Mode.AverageTime))
+class DeoptsUnstable:
+  var shapes: Array[Shape] = Array.fill(64)(new Square(2))
+  var iteration = 0
+
+  @Setup(Level.Iteration) def change(): Unit =
+    iteration += 1
+    if iteration == 3 then shapes = Array.tabulate(64)(i => if i % 2 == 0 then new Square(2) else new Circle(1))
+
+  @Benchmark def area(): Double = DeoptsUnstable.total(shapes)
+
+object DeoptsUnstable:
+
+  def total(shapes: Array[Shape]): Double =
+    var total = 0.0
+    var i = 0
+    while i < shapes.length do
+      total += shapes(i).area
+      i += 1
+    total
+
+/** The control: the same code, with one class throughout. Both classes exist, so that no optimizer can tell. */
+@State(Scope.Thread)
+@BenchmarkMode(Array(Mode.AverageTime))
+class DeoptsStable:
+  var shapes: Array[Shape] = Array.fill(64)(new Square(2))
+  var other: Shape = new Circle(1)
+
+  @Benchmark def area(): Double = DeoptsUnstable.total(shapes)

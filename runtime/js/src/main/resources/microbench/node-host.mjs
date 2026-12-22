@@ -175,6 +175,8 @@ if (argv[0] === '--supervise') {
         for (const space of entry.beforeGC.heapSpaceStatistics) observe(space.spaceName, space.spaceUsedSize);
       return peaks;
     },
+    // -prof comp: V8 flags, such as tracing, can change while the process runs.
+    v8Flags(flags) { v8.setFlagsFromString(flags); },
     sleep(milliseconds) {
       if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
     },
