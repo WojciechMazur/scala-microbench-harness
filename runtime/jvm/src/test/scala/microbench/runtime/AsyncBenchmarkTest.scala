@@ -161,6 +161,36 @@ class AsyncBenchmarkTest:
 
   end adaptersComeFromTheClassItsCompanionOrImplicitScope
 
+  @Test def completionStagesAreBuiltInOnTheJvm(): Unit =
+    compile(
+      """package bench
+        |import java.util.concurrent.{CompletableFuture, CompletionStage}
+        |import microbench.*
+        |class Example {
+        |  @Benchmark @AsyncBenchmark def stage(): CompletionStage[Integer] =
+        |    CompletableFuture.supplyAsync(() => Integer.valueOf(1))
+        |  @Benchmark @AsyncBenchmark def failed(): CompletableFuture[Integer] =
+        |    CompletableFuture.supplyAsync(() => throw new IllegalStateException("stage failure"))
+        |}
+        |""".stripMargin
+    ) { (success, output) =>
+      assertTrue(success)
+      HarnessCompiler.withLoader(output) { loader =>
+        val suite = HarnessCompiler.suite(loader, "bench.Example")
+        def run(index: Int) =
+          val descriptor = Descriptor.of(index, suite.metadata()(index), Some(Mode.SingleShotTime))
+          val config = descriptor.resolve(Configuration(warmupIterations = 0, measurementIterations = 1, forks = 0))
+          Execution.trial(suite, descriptor, Mode.SingleShotTime, config, Map.empty)
+        val names = suite.metadata().map(_.name.split('.').last).toVector
+        assertEquals(1, run(names.indexOf("stage")).size)
+        val error =
+          try
+            run(names.indexOf("failed")); null
+          catch case t: Throwable => t
+        assertTrue(s"The CompletionException is unwrapped: $error", error.isInstanceOf[IllegalStateException])
+      }
+    }
+
   @Test def synchronousBenchmarksReturningAwaitableResultsWarn(): Unit =
     compileReporting(delayedFuture.replace("@AsyncBenchmark ", "")) { (success, _, warnings) =>
       assertTrue(success)

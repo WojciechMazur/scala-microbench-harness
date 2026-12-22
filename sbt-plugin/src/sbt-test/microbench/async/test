@@ -13,6 +13,10 @@
 > on native,js,wasm verifyAsyncModes
 > smh/verifyAsyncModes
 
+# Several benchmark threads wait for their own results.
+> on native Jmh/run FutureBenchmarks.delayed -t 2 -wi 0 -i 1 -r 100ms -f 1 -foe true
+> smh/run FutureBenchmarks.delayed -t 2 -wi 0 -i 1 -r 100ms -f 1 -foe true
+
 # A failed result fails the benchmark; one that never completes times out.
 > failing native,js,wasm Jmh/run FailingBenchmarks.failed -wi 0 -i 1 -r 10ms -f 1 -foe true
 -> smh/run FailingBenchmarks.failed -wi 0 -i 1 -r 10ms -f 1 -foe true
