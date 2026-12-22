@@ -99,6 +99,21 @@ if (argv[0] === '--supervise') {
     cpu: os.cpus()[0]?.model ?? 'unknown', nodeOptions: JSON.stringify(process.execArgv) };
   let consumed;
   let gcProfile;
+  // One v8.GCProfiler per iteration, shared by -prof gc and -prof mempool; stopped by the first to finish.
+  let gcTrace;
+  const gcTraceStart = () => {
+    if (gcTrace === undefined) {
+      gcTrace = { profiler: new v8.GCProfiler(), users: 0, statistics: undefined };
+      gcTrace.profiler.start();
+    }
+    gcTrace.users++;
+  };
+  const gcTraceStop = () => {
+    const trace = gcTrace;
+    trace.statistics ??= trace.profiler.stop().statistics;
+    if (--trace.users === 0) gcTrace = undefined;
+    return trace.statistics;
+  };
   let forkEvents = [];
   let userOutput = [];
   const userFiles = ['user-stdout.bin', 'user-stderr.bin', 'framework.bin'];
@@ -132,13 +147,13 @@ if (argv[0] === '--supervise') {
     get gcProfileExact() { return 'total_allocated_bytes' in v8.getHeapStatistics(); },
     gcProfileStart() {
       const heap = v8.getHeapStatistics();
-      gcProfile = { profiler: new v8.GCProfiler(), used: heap.used_heap_size, allocated: heap.total_allocated_bytes };
-      gcProfile.profiler.start();
+      gcProfile = { used: heap.used_heap_size, allocated: heap.total_allocated_bytes };
+      gcTraceStart();
     },
     // [allocated bytes, collections, collection time in milliseconds]
     gcProfileStop() {
       const heap = v8.getHeapStatistics();
-      const { statistics } = gcProfile.profiler.stop();
+      const statistics = gcTraceStop();
       let freed = 0, cost = 0;
       for (const entry of statistics) {
         freed += entry.beforeGC.heapStatistics.usedHeapSize - entry.afterGC.heapStatistics.usedHeapSize;
@@ -148,6 +163,17 @@ if (argv[0] === '--supervise') {
         ? heap.used_heap_size - gcProfile.used + freed : heap.total_allocated_bytes - gcProfile.allocated;
       gcProfile = undefined;
       return [allocated, statistics.length, cost / 1000];
+    },
+    // -prof mempool: V8 keeps no peaks, so take the largest use before each collection and at the end.
+    mempoolStart() { gcTraceStart(); },
+    // { space: peak bytes }; the end of the iteration is read before the trace allocates.
+    mempoolStop() {
+      const peaks = {};
+      const observe = (name, used) => { peaks[name] = Math.max(peaks[name] ?? 0, used); };
+      for (const space of v8.getHeapSpaceStatistics()) observe(space.space_name, space.space_used_size);
+      for (const entry of gcTraceStop())
+        for (const space of entry.beforeGC.heapSpaceStatistics) observe(space.spaceName, space.spaceUsedSize);
+      return peaks;
     },
     sleep(milliseconds) {
       if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
