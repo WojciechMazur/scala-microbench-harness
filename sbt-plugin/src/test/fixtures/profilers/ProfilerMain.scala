@@ -28,5 +28,6 @@ import microbench.{run, suite}
     suite[Footprint],
     suite[Pauses],
     suite[DeoptsUnstable],
-    suite[DeoptsStable]
+    suite[DeoptsStable],
+    suite[Stacks]
   )
