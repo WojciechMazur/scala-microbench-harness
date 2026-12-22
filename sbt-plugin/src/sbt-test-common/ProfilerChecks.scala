@@ -8,6 +8,7 @@ object ProfilerChecks:
   val verifyPausesProfiler = taskKey[Unit]("Check -prof pauses against collections and sleeping benchmarks")
   val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
   val verifyStackProfiler = taskKey[Unit]("Check -prof stack against a known split of the work")
+  val verifyPerfNormProfiler = taskKey[Unit]("Check -prof perfnorm against the time and steps per operation")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -90,10 +91,10 @@ object ProfilerChecks:
   /** Platforms whose profiler results are checked. */
   private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
 
-  /** Each checked platform's result file `name` among `on`, with SMH's JVM result when the JVM is among them. */
+  /** Each checked platform's result file `name` among `on`, and SMH's JVM result when the JVM runs. */
   private def resultFiles(root: File, name: String, on: Set[String] = platforms.toSet): Seq[(String, File)] =
     platforms.filter(on).map(p => p -> root / "run" / p / name) ++
-      Option.when(platforms.contains("jvm") && on("jvm"))("smh-jvm" -> smhResult(root, name))
+      Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, name))
 
   /** Reads one result file, keeps it for CI and logs its metrics. */
   private def load(kind: String, platform: String, file: File, log: Logger): Vector[Run] =
@@ -171,14 +172,34 @@ object ProfilerChecks:
     assert(hot + cold > 0, s"[$platform] neither method sampled:\n${section.mkString("\n")}")
     hot / (hot + cold)
 
+  /** CPU time per operation close to the measured time on one thread, and at least one instruction per step when the
+    * machine counts instructions, which virtual machines may not.
+    */
+  private def checkPerfNorm(platform: String, runs: Vector[Run], log: Logger): Unit =
+    val spin = runs.find(_.name == "Spin.spin").getOrElse(sys.error(s"[$platform] no Spin.spin"))
+    val clock = spin.score("task-clock").getOrElse(sys.error(s"[$platform] no task-clock"))
+    log.info(f"[$platform] task-clock $clock%.3f ms/op, measured ${spin.primary}%.3f ms/op")
+    // JIT compilers and collectors add CPU time on other threads.
+    assert(clock > spin.primary * 0.8 && clock < spin.primary * 2, s"[$platform] task-clock $clock ms/op")
+    spin.score("instructions").orElse(spin.score("instructions:u")).foreach { instructions =>
+      log.info(f"[$platform] $instructions%.0f instructions/op for 2^20 steps")
+      assert(instructions >= (1 << 20), s"[$platform] $instructions instructions/op")
+    }
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyPerfNormProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      // Upstream JMH 1.37 probes perf with its default metrics, which fail where the PMU lacks topdown events, as on
+      // CI's virtual machines; SMH's JVM harness is checked instead.
+      for (platform, file) <- resultFiles(root, "perfnorm.json", Set("native")) do
+        checkPerfNorm(platform, load("perfnorm", platform, file, log), log)
+    },
     verifyStackProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
       // Upstream JMH prints its stack profile on the console only; SMH also writes it into the text report.
-      val reports = platforms.filter(Set("native", "js")).map(p => p -> root / "run" / p / "stack.txt") ++
-        Option.when(platforms.contains("jvm"))("smh-jvm" -> smhResult(root, "stack.txt"))
-      for (platform, file) <- reports do
+      for (platform, file) <- resultFiles(root, "stack.txt", Set("native", "js")) do
         val report = IO.read(file)
         IO.copyFile(file, evidence / s"stack-$platform.txt")
         val share = hotShare(platform, report)

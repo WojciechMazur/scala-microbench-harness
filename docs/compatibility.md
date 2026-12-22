@@ -14,7 +14,7 @@ benchmark harness at compile time and the SMH runtime executes it.
 | Forks | JVM processes | fresh processes | fresh Node.js processes | fresh Node.js processes |
 | Process containment | JMH | process groups (POSIX), job objects (Windows) | process groups (POSIX), best effort on Windows | as JS |
 | Collection requests (`-gc`) | yes | yes | needs `--expose-gc` | needs `--expose-gc` |
-| Profilers (`-prof`) | yes | [`gc`, `mempool`, `pauses`, `stack`](#profilers) | [`gc`, `mempool`, `comp`, `stack`](#profilers) | [`gc`, `mempool`](#profilers) |
+| Profilers (`-prof`) | yes | [`gc`, `mempool`, `pauses`, `stack`, `perfnorm`](#profilers) | [`gc`, `mempool`, `comp`, `stack`](#profilers) | [`gc`, `mempool`](#profilers) |
 
 ## Profilers
 
@@ -29,6 +29,7 @@ profiler cannot run on the current platform.
 | `pauses` | `pauses` (ms), `pauses.count`, `pauses.max` (ms) | yes | needs multithreading | no: no thread beside the benchmark |
 | `comp` | `compiler.time.profiled` (ms), and on the JVM `compiler.time.total` (ms) | compilation MXBean | no: compiled ahead of time | JS: V8's `--trace-opt` and `--trace-deopt` in measurement iterations, with `compiler.compilations` and `compiler.deopts`, for a fork's whole measurement; needs forks; no on Wasm |
 | `stack` | the most frequent top frames by thread state, as text | JMH's thread dumps of the benchmark threads; options `lines` and `period` (ms) | the operating system's sampler over the whole process, `sample` on macOS and `perf` on Linux; frames where threads wait are WAITING; no on Windows | JS: V8's sampling CPU profiler, `lines` and `period` (µs); no on Wasm |
+| `perfnorm` | `perf stat` counters of the whole process during the measurement per operation, `#/op`, with `CPI` and `IPC` | Linux `perf`; option `events`, JMH's defaults otherwise; JMH's `delay`, `length`, `interval`, `filter` and `useDefaultStat` are not supported | as the JVM | no |
 
 Profiler results are secondary results and appear in every result format; `stack` is printed after the results and in the text report. As in JMH, `gc.alloc.rate.norm` counts
 everything the benchmark and the harness allocate from iteration setup to iteration teardown, divided by all
