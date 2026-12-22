@@ -36,6 +36,10 @@ object Samplers:
     if !isLinux then Some("perf is the Linux backend")
     else Option.unless(onPath("perf"))("needs perf on the PATH: install linux-tools (Debian, Ubuntu) or perf (Fedora)")
 
+  /** `perf record` of a process at a frequency, in hertz, into a file. */
+  def perfRecord(pid: Long, frequency: Int, output: Path): Vector[String] =
+    Vector("perf", "record", "-F", frequency.toString, "-p", pid.toString, "-o", output.toString)
+
   /** Runs a command to completion: its exit status and its output, standard error included. */
   def run(command: String*): (Int, String) =
     val process = new ProcessBuilder(command*).redirectErrorStream(true).start()

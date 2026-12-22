@@ -124,7 +124,8 @@ object Platform extends ProcessPlatform:
   override def profilers: Vector[Profiler] =
     super.profilers ++ Vector(
       Profilers.unavailable("comp", "JIT compiler profiling", "Scala Native compiles ahead of time"),
-      OsStackProfiler
+      OsStackProfiler,
+      new AsmProfiler(executable)
     )
 
   override def buildWarnings: Seq[String] =
