@@ -60,6 +60,9 @@ jobs:
           - os: macos-latest
             scala: 3.lts
     env:
+      # scala-cli links Native in a JVM of its own and has no option for its stack size. The Scala Native 0.5.14
+      # optimizer sometimes overflows the default stack there, and then hangs until the job times out.
+      JAVA_TOOL_OPTIONS: -Xss8m
       RUN: >-
         scala-cli run examples/scala-cli --scala ${{ matrix.scala }}
       BENCHMARK: >-
