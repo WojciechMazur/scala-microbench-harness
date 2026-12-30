@@ -147,29 +147,25 @@ object Platform:
   def profilers: Vector[Profiler] = Vector(
     new GcProfiler(gcMemory),
     new MemPoolProfiler(memoryPools),
-    Profilers.unavailable("pauses", "Pauses profiler", "Node.js runs no thread beside the benchmark"),
+    Profilers.unavailable("pauses", "Node.js runs no thread beside the benchmark"),
     if isWasm then
       Profilers.unavailable(
         "comp",
-        "V8 optimizing compilations and deoptimizations",
         "V8 does not trace WebAssembly tier-up as it does JavaScript compilations"
       )
     else V8CompilerProfiler(),
     if isWasm then
       Profilers.unavailable(
         "stack",
-        "Stack profiler with V8's sampling CPU profiler",
         "V8 attributes WebAssembly samples to unnamed functions, with inlined callees merged into their callers"
       )
     else V8StackProfiler(),
     Profilers.unavailable(
       "perfnorm",
-      "Linux perf statistics, normalized by operation count",
       "the Node.js host does not run perf yet"
     ),
     Profilers.unavailable(
       "perfasm",
-      "Assembly profiler: hottest native code, annotated with sampled program counters",
       "V8's generated code is not disassembled"
     )
   )

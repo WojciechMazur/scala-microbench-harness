@@ -27,13 +27,12 @@ import org.openjdk.jmh.results.AggregationPolicy
   *
   * Backends: `dtrace` on macOS, which needs root, and `perf` on Linux. `objdump` disassembles the executable.
   */
-final class AsmProfiler(executable: => String) extends Profiler:
-  import AsmProfiler.*
+object AsmProfiler extends Profiler:
 
   def name: String = "perfasm"
   def description: String = "Assembly profiler: hottest native code, annotated with sampled program counters"
 
-  override def unsupported: Option[String] = Backend.default.left.toOption
+  override def unsupported: Option[String] = backend.left.toOption
 
   override def options: Vector[(String, String)] = Vector(
     "top" -> "hottest functions to annotate, 5 by default",
@@ -42,16 +41,14 @@ final class AsmProfiler(executable: => String) extends Profiler:
 
   def session(options: Map[String, String], threads: Int): ProfilerSession =
     // Each backend runs on one system only, and lookup has rejected a missing one.
-    val backend = Backend.default.toOption.get
+    val sampler = backend.toOption.get
     val top = Profilers.positiveOption(options, "top", 5)
     val frequency = Profilers.positiveOption(options, "frequency", 997)
-    val binary = executable
-    new Samplers.Session(backend.announces):
-      protected def command(pid: Long, output: Path): Vector[String] = backend.command(pid, frequency, output)
+    val executable = Platform.executable
+    new Samplers.Session(sampler.announces):
+      protected def command(pid: Long, output: Path): Vector[String] = sampler.command(pid, frequency, output)
       protected def report(output: Path, operations: Long): Vector[ProfilerResult] =
-        annotate(backend.samples(output, binary), top, binary)
-
-object AsmProfiler:
+        annotate(sampler.samples(output, executable), top, executable)
 
   /** Samples per function symbol and offset into it. */
   final case class Pc(symbol: String, offset: Long)
@@ -59,21 +56,16 @@ object AsmProfiler:
   final case class Instruction(offset: Long, text: String)
 
   sealed trait Backend:
-    /** What is missing to run, or `None`. */
-    def missing: Option[String]
-
     /** Whether the sampler prints a line once it samples. */
     def announces: Boolean
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String]
     def samples(output: Path, executable: String): Vector[(Pc, Long)]
 
-  object Backend:
-
-    lazy val default: Either[String, Backend] =
-      if Samplers.isMac then DTrace.missing.toLeft(DTrace)
-      else if Samplers.isLinux then Perf.missing.toLeft(Perf)
-      else Left("no backend on " + System.getProperty("os.name", "this system"))
+  lazy val backend: Either[String, Backend] =
+    if Samplers.isMac then DTrace.missing.toLeft(DTrace)
+    else if Samplers.isLinux then Samplers.perfMissing.toLeft(Perf)
+    else Left("no backend on " + System.getProperty("os.name", "this system"))
 
   /** Whether this process runs as root. */
   private lazy val root: Boolean = Samplers.run("id", "-u")._2.trim == "0"
@@ -84,9 +76,9 @@ object AsmProfiler:
   object DTrace extends Backend:
     def announces: Boolean = true
 
-    lazy val missing: Option[String] =
-      if !Samplers.isMac then Some("DTrace is the macOS backend")
-      else if !Files.isExecutable(Paths.get("/usr/sbin/dtrace")) then Some("needs /usr/sbin/dtrace")
+    /** What is missing to run, or `None`. */
+    def missing: Option[String] =
+      if !Files.isExecutable(Paths.get("/usr/sbin/dtrace")) then Some("needs /usr/sbin/dtrace")
       else if !root && Samplers.run("sudo", "-n", "/usr/sbin/dtrace", "-V")._1 != 0 then
         Some("DTrace needs root: run the benchmark with sudo, or allow passwordless sudo for /usr/sbin/dtrace")
       else None
@@ -103,7 +95,6 @@ object AsmProfiler:
   /** Linux: `perf record` of cycles, read back with `perf script`. */
   object Perf extends Backend:
     def announces: Boolean = false
-    def missing: Option[String] = Samplers.perfMissing
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String] =
       Samplers.perfRecord(pid, frequency, output)
@@ -120,17 +111,17 @@ object AsmProfiler:
     text.linesIterator.collect {
       case Entry(`image`, symbol, offset, count) => Pc(symbol, java.lang.Long.parseLong(offset, 16)) -> count.toLong
       case Start(`image`, symbol, count)         => Pc(symbol, 0L) -> count.toLong
-    }.toVector.groupMapReduce(_._1)(_._2)(_ + _).toVector
+    }.toVector
 
   /** `perf script -F ip,sym,symoff,dso` lines such as `  55d0c0de0888 _SM...hotSpotidEO+0x2c (/path/bench)`; perf
-    * prints no symbol without the address.
+    * prints no symbol without the address. It prints a line per sample, so equal lines are counted before parsing.
     */
   def parsePerfScript(text: String, executable: String): Vector[(Pc, Long)] =
     val Entry = raw"\s*[0-9a-f]+\s+(.+?)\+0x([0-9a-f]+)\s+\((.+)\)\s*".r
-    text.linesIterator.collect {
-      case Entry(symbol, offset, dso) if dso == executable || dso.endsWith("/" + executable) =>
-        Pc(symbol, java.lang.Long.parseLong(offset, 16))
-    }.toVector.groupMapReduce(identity)(_ => 1L)(_ + _).toVector
+    text.linesIterator.toVector.groupMapReduce(identity)(_ => 1L)(_ + _).toVector.collect {
+      case (Entry(symbol, offset, `executable`), count) =>
+        Pc(symbol, java.lang.Long.parseLong(offset, 16)) -> count
+    }.groupMapReduce(_._1)(_._2)(_ + _).toVector
 
   /** The instructions of one function, with offsets from its start: LLVM's and GNU's objdump formats. */
   def parseObjdump(text: String): Vector[Instruction] =
@@ -150,33 +141,31 @@ object AsmProfiler:
     val (status, text) =
       if Samplers.isMac then Samplers.run("objdump", s"--disassemble-symbols=$symbol", "--no-show-raw-insn", executable)
       else Samplers.run("objdump", "-d", "--no-show-raw-insn", s"--disassemble=$symbol", executable)
+    // Each instruction is a result, and the worker's codec accepts 100000 of them per iteration.
     if status != 0 then Vector.empty else parseObjdump(text).take(4000)
 
-  /** Results: per instruction of the hottest functions, the demangled function, offset and instruction as the
-    * detail; the other functions as one line each, so that shares are of every sample.
+  /** Results: each instruction of the hottest functions, and the other functions as one line each, so that shares
+    * are of every sample.
     */
   def annotate(samples: Vector[(Pc, Long)], top: Int, executable: String): Vector[ProfilerResult] =
-    def result(symbol: String, offset: Long, text: String, count: Long) = ProfilerResult(
-      ProfileReport.AssemblyLabel,
-      count.toDouble,
-      "samples",
-      AggregationPolicy.SUM,
-      s"${Samplers.demangle(symbol)}\n$offset\n$text"
-    )
+    def result(line: ProfileReport.AssemblyLine, count: Long) =
+      ProfilerResult(ProfileReport.AssemblyLabel, count.toDouble, "samples", AggregationPolicy.SUM, line.encode)
     val bySymbol = samples.groupBy(_._1.symbol).toVector.map { case (symbol, pcs) => (symbol, pcs, pcs.map(_._2).sum) }
       .sortBy(-_._3)
     val annotated = bySymbol.take(top).flatMap { case (symbol, pcs, _) =>
+      val function = Samplers.demangle(symbol)
+      def line(offset: Long, text: String) = ProfileReport.AssemblyLine(function, Some(offset -> text))
       val instructions = disassemble(executable, symbol)
-      if instructions.isEmpty then pcs.map { case (pc, n) => result(symbol, pc.offset, "<no disassembly>", n) }
+      if instructions.isEmpty then pcs.map { case (pc, n) => result(line(pc.offset, "<no disassembly>"), n) }
       else
-        val offsets = instructions.map(_.offset).toArray
         // Samples between listed instructions, as on variable-length instruction sets, go to the one before.
         val placed = pcs.groupMapReduce { case (pc, _) =>
-          val found = java.util.Arrays.binarySearch(offsets, pc.offset)
-          offsets(math.max(0, if found >= 0 then found else -found - 2))
+          math.max(0, instructions.lastIndexWhere(_.offset <= pc.offset))
         }(_._2)(_ + _)
-        instructions.map(i => result(symbol, i.offset, i.text, placed.getOrElse(i.offset, 0L)))
+        instructions.zipWithIndex.map((i, index) => result(line(i.offset, i.text), placed.getOrElse(index, 0L)))
     }
-    annotated ++ bySymbol.drop(top).map { case (symbol, _, n) => result(symbol, -1, "", n) }
+    annotated ++ bySymbol.drop(top).map { case (symbol, _, n) =>
+      result(ProfileReport.AssemblyLine(Samplers.demangle(symbol), None), n)
+    }
 
 end AsmProfiler

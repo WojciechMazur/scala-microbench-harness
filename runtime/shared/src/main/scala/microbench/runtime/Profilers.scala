@@ -166,9 +166,9 @@ object Profilers:
     sections.mkString("", "\n\n", "\n")
 
   /** A JMH profiler that this platform cannot run, listed with the reason. */
-  def unavailable(profilerName: String, text: String, reason: String): Profiler = new Profiler:
+  def unavailable(profilerName: String, reason: String): Profiler = new Profiler:
     def name: String = profilerName
-    def description: String = text
+    def description: String = reason
     override def unsupported: Option[String] = Some(reason)
     def session(options: Map[String, String], threads: Int): ProfilerSession =
       throw new UnsupportedOperationException(reason)

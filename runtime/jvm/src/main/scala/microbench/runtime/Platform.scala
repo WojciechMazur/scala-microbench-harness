@@ -54,7 +54,6 @@ object Platform extends ProcessPlatform:
     StackProfiler,
     Profilers.unavailable(
       "perfasm",
-      "Assembly profiler: hottest native code, annotated with sampled program counters",
       "JIT-compiled code needs HotSpot's hsdis disassembler; use upstream JMH's perfasm through sbt"
     )
   )

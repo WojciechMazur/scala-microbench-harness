@@ -26,6 +26,20 @@ object ProfileReport:
   /** The label of `perfasm` profiles, rendered as annotated disassembly rather than as stacks. */
   val AssemblyLabel = "asm"
 
+  /** A detail of `perfasm`: an instruction and its offset in the function, or a whole function outside the hottest
+    * ones.
+    */
+  final case class AssemblyLine(function: String, instruction: Option[(Long, String)]):
+    def encode: String = function + instruction.fold("")((offset, text) => s"\n$offset\n$text")
+
+  object AssemblyLine:
+
+    def decode(detail: String): AssemblyLine = detail.split("\n", 3) match
+      case Array(function, offset, text) => AssemblyLine(function, Some(offset.toLong -> text))
+      case _                             => AssemblyLine(detail, None)
+
+  private def section(title: String): String = s"....[$title]" + "." * 60 + "\n"
+
   def render(benchmark: String, label: String, details: Vector[(String, Double)]): String =
     val total = details.map(_._2).sum
     def percent(value: Double, of: Double): String = f"${100 * value / of}%5.1f%%"
@@ -37,10 +51,10 @@ object ProfileReport:
     val out = new StringBuilder
     out ++= s"Secondary result \"$benchmark:$label\":\n"
     out ++= f"$total%.0f samples, ${details.size} distinct entries; top $top per thread state\n\n"
-    out ++= "....[Thread state distributions]" + "." * 60 + "\n"
+    out ++= section("Thread state distributions")
     byState.foreach((state, _, count) => out ++= s"${percent(count, total)}         $state\n")
     byState.foreach { (state, entries, stateTotal) =>
-      out ++= s"\n....[Thread state: $state]" + "." * 60 + "\n"
+      out ++= "\n" + section(s"Thread state: $state")
       entries.take(top).foreach { (detail, count) =>
         val frames = detail.split('\n').drop(1)
         out ++=
@@ -53,31 +67,27 @@ object ProfileReport:
     }
     out.result()
 
-  /** `perfasm`: details are the function, the instruction's offset in it and the instruction, or offset -1 for a
-    * whole function outside the hottest ones.
-    */
+  /** `perfasm`: details are encoded [[AssemblyLine]]s. */
   def renderAssembly(benchmark: String, details: Vector[(String, Double)]): String =
-    final case class Line(symbol: String, offset: Long, text: String, samples: Double)
-    val lines = details.map { case (detail, samples) =>
-      val parts = detail.split("\n", 3)
-      Line(parts(0), parts(1).toLong, if parts.length > 2 then parts(2) else "", samples)
-    }
-    val total = lines.map(_.samples).sum
+    val lines = details.map((detail, samples) => (AssemblyLine.decode(detail), samples))
+    val total = lines.map(_._2).sum
     def percent(value: Double): String = if value == 0 then "       " else f"${100 * value / total}%6.2f%%"
-    val functions = lines.groupMapReduce(_.symbol)(_.samples)(_ + _).toVector.sortBy(-_._2)
-    val annotated = lines.filter(_.offset >= 0).groupBy(_.symbol)
+    val functions = lines.groupMapReduce(_._1.function)(_._2)(_ + _).toVector.sortBy(-_._2)
+    val annotated = lines
+      .collect { case (AssemblyLine(function, Some((offset, text))), samples) => (function, offset, text, samples) }
+      .groupBy(_._1)
     val out = new StringBuilder
-    out ++= s"Secondary result \"$benchmark:asm\":\n"
+    out ++= s"Secondary result \"$benchmark:$AssemblyLabel\":\n"
     out ++= f"$total%.0f samples\n"
     functions.filter((symbol, _) => annotated.contains(symbol)).zipWithIndex.foreach {
       case ((symbol, samples), index) =>
-        out ++= s"\n....[Hottest region ${index + 1}]" + "." * 60 + "\n"
+        out ++= "\n" + section(s"Hottest region ${index + 1}")
         out ++= s"${percent(samples)} $symbol\n\n"
-        annotated(symbol).sortBy(_.offset).foreach { l =>
-          out ++= f"${percent(l.samples)}  +0x${l.offset}%04x: ${l.text}\n"
+        annotated(symbol).sortBy(_._2).foreach { (_, offset, text, samples) =>
+          out ++= f"${percent(samples)}  +0x$offset%04x: $text\n"
         }
     }
-    out ++= "\n....[Hottest functions]" + "." * 60 + "\n"
+    out ++= "\n" + section("Hottest functions")
     functions.take(20).foreach { case (symbol, samples) => out ++= s"${percent(samples)}  $symbol\n" }
     out.result()
 
