@@ -117,8 +117,8 @@ object ProfilerChecks:
     assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
 
   /** Checks at least one pause per collection, and few short pauses while sleeping; 3 iterations of 500 ms are
-    * measured. As in JMH, the threshold is the largest oversleep seen while calibrating, so after a quiet calibration
-    * shorter stops count too: 1.8 pauses per collection on CI.
+    * measured. The runs set the threshold: by default it is the largest oversleep seen while calibrating, as in JMH,
+    * so that one long delay there hides most collections.
     */
   private def checkPauses(platform: String, runs: Vector[Run], log: Logger): Unit =
     def find(name: String) = runs.find(_.name == name).getOrElse(sys.error(s"[$platform] no $name"))

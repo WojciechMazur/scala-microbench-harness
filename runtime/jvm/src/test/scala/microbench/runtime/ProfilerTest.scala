@@ -179,6 +179,11 @@ class ProfilerTest:
     assertEquals(1.0, results("CPI").value, 0.0)
     assertEquals("insns/clk", results("IPC").unit)
 
+  @Test def pauseThresholdIsCalibratedOncePerPeriod(): Unit =
+    val threshold = PausesProfiler.calibrated(50000L)
+    assertTrue(threshold.toString, threshold > 0)
+    assertEquals(threshold, PausesProfiler.calibrated(50000L))
+
   @Test def assemblyProfilesAnnotateTheHottestFunctions(): Unit =
     def hot(offset: Long, text: String) = ProfileReport.AssemblyLine("Stacks.hotSpot", Some(offset -> text))
     val lines = Vector(
