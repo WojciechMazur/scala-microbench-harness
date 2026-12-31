@@ -45,7 +45,7 @@ object AsmProfiler extends Profiler:
     val top = Profilers.positiveOption(options, "top", 5)
     val frequency = Profilers.positiveOption(options, "frequency", 997)
     val executable = Platform.executable
-    new Samplers.Session(sampler.announces):
+    new Samplers.Session(sampler.attach):
       protected def command(pid: Long, output: Path): Vector[String] = sampler.command(pid, frequency, output)
       protected def report(output: Path, operations: Long): Vector[ProfilerResult] =
         annotate(sampler.samples(output, executable), top, executable)
@@ -56,8 +56,7 @@ object AsmProfiler extends Profiler:
   final case class Instruction(offset: Long, text: String)
 
   sealed trait Backend:
-    /** Whether the sampler prints a line once it samples. */
-    def announces: Boolean
+    def attach: Samplers.Attach
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String]
     def samples(output: Path, executable: String): Vector[(Pc, Long)]
@@ -74,14 +73,29 @@ object AsmProfiler extends Profiler:
     * `dtraceasm`, it needs root: run the benchmark with sudo, or allow `sudo -n /usr/sbin/dtrace`.
     */
   object DTrace extends Backend:
-    def announces: Boolean = true
+    // BEGIN's line goes to the report file once the probes are enabled.
+    def attach: Samplers.Attach = Samplers.Attach.Writes
 
     /** What is missing to run, or `None`. */
     def missing: Option[String] =
       if !Files.isExecutable(Paths.get("/usr/sbin/dtrace")) then Some("needs /usr/sbin/dtrace")
       else if !root && Samplers.run("sudo", "-n", "/usr/sbin/dtrace", "-V")._1 != 0 then
         Some("DTrace needs root: run the benchmark with sudo, or allow passwordless sudo for /usr/sbin/dtrace")
+      else if !root && !signallable then
+        Some("sudo runs DTrace as root in its own process, which this user cannot stop: run the benchmark with sudo")
       else None
+
+    /** Whether this user can interrupt a DTrace that sudo starts, as stopping it needs. This one exits by itself. */
+    private def signallable: Boolean =
+      val probe = new ProcessBuilder("sudo", "-n", "/usr/sbin/dtrace", "-q", "-n", "tick-2s { exit(0); }")
+        .redirectErrorStream(true)
+        .start()
+      try
+        Thread.sleep(500)
+        Samplers.run("kill", "-0", probe.pid().toString)._1 == 0
+      finally
+        probe.getInputStream.readAllBytes()
+        probe.waitFor()
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String] =
       val script =
@@ -92,9 +106,11 @@ object AsmProfiler extends Profiler:
     def samples(output: Path, executable: String): Vector[(Pc, Long)] =
       parseDTrace(Files.readString(output), Paths.get(executable).getFileName.toString)
 
+  end DTrace
+
   /** Linux: `perf record` of cycles, read back with `perf script`. */
   object Perf extends Backend:
-    def announces: Boolean = false
+    def attach: Samplers.Attach = Samplers.Attach.Silent
 
     def command(pid: Long, frequency: Int, output: Path): Vector[String] =
       Samplers.perfRecord(pid, frequency, output)
@@ -141,31 +157,65 @@ object AsmProfiler extends Profiler:
     val (status, text) =
       if Samplers.isMac then Samplers.run("objdump", s"--disassemble-symbols=$symbol", "--no-show-raw-insn", executable)
       else Samplers.run("objdump", "-d", "--no-show-raw-insn", s"--disassemble=$symbol", executable)
-    // Each instruction is a result, and the worker's codec accepts 100000 of them per iteration.
-    if status != 0 then Vector.empty else parseObjdump(text).take(4000)
+    if status != 0 then Vector.empty else parseObjdump(text)
 
-  /** Results: each instruction of the hottest functions, and the other functions as one line each, so that shares
-    * are of every sample.
-    */
+  /** Results perfasm reports at most: the worker's codec accepts 100000 per iteration, for every profiler. */
+  val maxResults = 50000
+
+  /** Instructions annotated at most per function. */
+  val maxInstructions = 4000
+
   def annotate(samples: Vector[(Pc, Long)], top: Int, executable: String): Vector[ProfilerResult] =
-    def result(line: ProfileReport.AssemblyLine, count: Long) =
+    lines(samples, top, disassemble(executable, _)).map { (line, count) =>
       ProfilerResult(ProfileReport.AssemblyLabel, count.toDouble, "samples", AggregationPolicy.SUM, line.encode)
+    }
+
+  /** Each instruction of the hottest functions, and the other functions as one line each, so that shares are of
+    * every sample. Instructions and functions past the limits are summed in one line each.
+    */
+  def lines(
+      samples: Vector[(Pc, Long)],
+      top: Int,
+      disassemble: String => Vector[Instruction]
+  ): Vector[(ProfileReport.AssemblyLine, Long)] =
     val bySymbol = samples.groupBy(_._1.symbol).toVector.map { case (symbol, pcs) => (symbol, pcs, pcs.map(_._2).sum) }
       .sortBy(-_._3)
-    val annotated = bySymbol.take(top).flatMap { case (symbol, pcs, _) =>
-      val function = Samplers.demangle(symbol)
-      def line(offset: Long, text: String) = ProfileReport.AssemblyLine(function, Some(offset -> text))
-      val instructions = disassemble(executable, symbol)
-      if instructions.isEmpty then pcs.map { case (pc, n) => result(line(pc.offset, "<no disassembly>"), n) }
+    // Overloads demangle to one name; they keep their symbols apart.
+    val names = bySymbol.map(_._1).groupBy(Samplers.demangle).flatMap { (name, symbols) =>
+      symbols.map(symbol => symbol -> (if symbols.size == 1 then name else s"$name [$symbol]"))
+    }
+    val out = Vector.newBuilder[(ProfileReport.AssemblyLine, Long)]
+    var budget = maxResults - 1 // one line for the functions left out
+    val rest = Vector.newBuilder[(String, Long)]
+    bySymbol.zipWithIndex.foreach { case ((symbol, pcs, total), index) =>
+      if index >= top || budget < 2 then rest += names(symbol) -> total
       else
-        // Samples between listed instructions, as on variable-length instruction sets, go to the one before.
-        val placed = pcs.groupMapReduce { case (pc, _) =>
-          math.max(0, instructions.lastIndexWhere(_.offset <= pc.offset))
-        }(_._2)(_ + _)
-        instructions.zipWithIndex.map((i, index) => result(line(i.offset, i.text), placed.getOrElse(index, 0L)))
+        def line(offset: Long, text: String) = ProfileReport.AssemblyLine(names(symbol), Some(offset -> text))
+        val instructions = disassemble(symbol)
+        val annotated =
+          if instructions.isEmpty then pcs.map((pc, n) => (pc.offset, "<no disassembly>", n))
+          else
+            // Samples between listed instructions, as on variable-length instruction sets, go to the one before.
+            val placed = pcs.groupMapReduce((pc, _) => math.max(0, instructions.lastIndexWhere(_.offset <= pc.offset)))(
+              _._2
+            )(_ + _)
+            instructions.zipWithIndex.map((i, at) => (i.offset, i.text, placed.getOrElse(at, 0L)))
+        val limit = math.min(maxInstructions, budget)
+        val shown = if annotated.size <= limit then annotated else annotated.take(limit - 1)
+        val omitted = annotated.drop(shown.size)
+        out ++= shown.map((offset, text, n) => line(offset, text) -> n)
+        if omitted.nonEmpty then
+          out += line(omitted.head._1, s"<${omitted.size} more instructions>") -> omitted.map(_._3).sum
+        budget -= math.min(annotated.size, limit)
     }
-    annotated ++ bySymbol.drop(top).map { case (symbol, _, n) =>
-      result(ProfileReport.AssemblyLine(Samplers.demangle(symbol), None), n)
-    }
+    val others = rest.result()
+    val listed = if others.size <= budget + 1 then others else others.take(budget)
+    out ++= listed.map((name, n) => ProfileReport.AssemblyLine(name, None) -> n)
+    if listed.size < others.size then
+      out += ProfileReport.AssemblyLine(s"<${others.size - listed.size} other functions>", None) ->
+        others.drop(listed.size).map(_._2).sum
+    out.result()
+
+  end lines
 
 end AsmProfiler

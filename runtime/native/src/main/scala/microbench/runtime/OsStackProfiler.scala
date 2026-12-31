@@ -42,7 +42,7 @@ object OsStackProfiler extends Profiler:
   def session(options: Map[String, String], threads: Int): ProfilerSession =
     val period = Profilers.positiveOption(options, "period", 1)
     val sampler = backend.toOption.get
-    new Samplers.Session(sampler.announces, sampler.settleMillis, fromFirstIteration = true):
+    new Samplers.Session(sampler.attach, sampler.settleMillis, fromFirstIteration = true):
       protected def command(pid: Long, output: Path): Vector[String] = sampler.command(pid, period, output)
       protected def report(output: Path, operations: Long): Vector[ProfilerResult] =
         sampler.report(output).map { case (frame, count) =>
@@ -85,14 +85,14 @@ object OsStackProfiler extends Profiler:
     else Samplers.demangle(frame.substring(0, split)) + frame.substring(split)
 
   sealed trait Backend:
-    def announces: Boolean
+    def attach: Samplers.Attach
     def settleMillis: Long = 0
     def command(pid: Long, periodMillis: Int, output: Path): Vector[String]
     def report(output: Path): Vector[(String, Double)]
 
   /** macOS `sample`: its "Sort by top of stack" summary, which lists frames sampled at least five times. */
   object MacSample extends Backend:
-    def announces: Boolean = true
+    def attach: Samplers.Attach = Samplers.Attach.Prints
     override def settleMillis: Long = 1500
 
     def command(pid: Long, periodMillis: Int, output: Path): Vector[String] =
@@ -102,7 +102,7 @@ object OsStackProfiler extends Profiler:
 
   /** Linux `perf record`, reported with `perf report`. */
   object LinuxPerf extends Backend:
-    def announces: Boolean = false
+    def attach: Samplers.Attach = Samplers.Attach.Silent
 
     def command(pid: Long, periodMillis: Int, output: Path): Vector[String] =
       Samplers.perfRecord(pid, math.max(1, 1000 / periodMillis), output)

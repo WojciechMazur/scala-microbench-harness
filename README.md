@@ -158,7 +158,8 @@ The `nativeMode` and `jsMode` directives matter: a debug build runs, but warns t
 representative. [examples/scala-cli](examples/scala-cli) is a complete project.
 
 If linking Native with Scala Native 0.5.14 fails with a `StackOverflowError` and hangs, give the linker a larger
-stack: `JAVA_TOOL_OPTIONS=-Xss8m scala-cli run . --native`.
+stack: `JAVA_TOOL_OPTIONS=-Xss8m scala-cli run . --native`, or in PowerShell
+`$env:JAVA_TOOL_OPTIONS="-Xss8m"; scala-cli run . --native`.
 
 ## Versioning
 
