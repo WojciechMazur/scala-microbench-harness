@@ -44,7 +44,7 @@ object PerfNormProfiler extends Profiler:
   def session(options: Map[String, String], threads: Int): ProfilerSession =
     val events = options.get("events").fold(defaultEvents)(_.split(",").toVector.filter(_.nonEmpty))
     require(events.nonEmpty, "Option events needs at least one event")
-    new Samplers.Session(announces = false):
+    new Samplers.Session(Samplers.Attach.Silent):
       protected def command(pid: Long, output: Path): Vector[String] =
         Vector("perf", "stat", "-x", ",", "-e", events.mkString(","), "-p", pid.toString, "-o", output.toString)
       protected def report(output: Path, operations: Long): Vector[ProfilerResult] =

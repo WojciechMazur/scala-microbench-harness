@@ -36,6 +36,10 @@ object Samplers:
     if !isLinux then Some("perf is the Linux backend")
     else Option.unless(onPath("perf"))("needs perf on the PATH: install linux-tools (Debian, Ubuntu) or perf (Fedora)")
 
+  /** `perf record` of a process at a frequency, in hertz, into a file. */
+  def perfRecord(pid: Long, frequency: Int, output: Path): Vector[String] =
+    Vector("perf", "record", "-F", frequency.toString, "-p", pid.toString, "-o", output.toString)
+
   /** Runs a command to completion: its exit status and its output, standard error included. */
   def run(command: String*): (Int, String) =
     val process = new ProcessBuilder(command*).redirectErrorStream(true).start()
@@ -72,16 +76,25 @@ object Samplers:
       process.destroyForcibly()
       throw new IllegalStateException(s"The sampler ${process.pid()} did not stop within two minutes")
 
+  /** How a sampler shows that it is attached. */
+  enum Attach:
+    /** It prints a line. */
+    case Prints
+
+    /** It writes to its report file. */
+    case Writes
+
+    /** It shows nothing: it gets 200 ms. */
+    case Silent
+
   /** An external sampler of this process from the first measurement iteration, or from the very first iteration
     * for samplers too slow to attach, to the end of the trial. Its report covers the measurement as a whole: one
     * observation per fork, on the last measurement iteration.
     *
-    * @param announces
-    *   whether the sampler prints a line once it samples; otherwise it gets 200 ms to attach
     * @param settleMillis
-    *   how long the sampler takes to sample after it announces itself
+    *   how long the sampler takes to sample after it shows that it is attached
     */
-  abstract class Session(announces: Boolean, settleMillis: Long = 0, fromFirstIteration: Boolean = false)
+  abstract class Session(attach: Attach, settleMillis: Long = 0, fromFirstIteration: Boolean = false)
       extends ProfilerSession:
     private var process: Process = null
     private var output: Path = null
@@ -103,13 +116,21 @@ object Samplers:
       val arguments = command(Platform.processId, output)
       process = new ProcessBuilder(arguments*).redirectErrorStream(true).start()
       val reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream))
+      def stopped = s"${arguments.head} stopped before sampling: exit ${process.waitFor()}"
       // Wait until the sampler is attached, so that the measurement is sampled from its start.
-      if announces then
-        require(reader.readLine() != null, s"${arguments.head} stopped before sampling: exit ${process.waitFor()}")
-        Thread.sleep(settleMillis)
-      else
-        Thread.sleep(200)
-        require(process.isAlive, s"${arguments.head} stopped before sampling: exit ${process.exitValue()}")
+      attach match
+        case Attach.Prints => require(reader.readLine() != null, stopped)
+        case Attach.Writes =>
+          val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+          while Files.size(output) == 0 && process.isAlive && System.nanoTime() < deadline do Thread.sleep(10)
+          require(process.isAlive, stopped)
+          if Files.size(output) == 0 then
+            stop(process)
+            throw new IllegalStateException(s"${arguments.head} did not start sampling within 30 seconds")
+        case Attach.Silent =>
+          Thread.sleep(200)
+          require(process.isAlive, stopped)
+      Thread.sleep(settleMillis)
       val drain = new Thread(() => while reader.readLine() != null do (), "microbench-sampler-output")
       drain.setDaemon(true)
       drain.start()

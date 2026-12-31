@@ -179,4 +179,26 @@ class ProfilerTest:
     assertEquals(1.0, results("CPI").value, 0.0)
     assertEquals("insns/clk", results("IPC").unit)
 
+  @Test def pauseThresholdIsCalibratedOncePerPeriod(): Unit =
+    val threshold = PausesProfiler.calibrated(50000L)
+    assertTrue(threshold.toString, threshold > 0)
+    assertEquals(threshold, PausesProfiler.calibrated(50000L))
+
+  @Test def assemblyProfilesAnnotateTheHottestFunctions(): Unit =
+    def hot(offset: Long, text: String) = ProfileReport.AssemblyLine("Stacks.hotSpot", Some(offset -> text))
+    val lines = Vector(
+      hot(0, "movsd") -> 10.0,
+      hot(4, "sqrtsd %xmm0, %xmm0") -> 80.0,
+      hot(8, "ret") -> 0.0,
+      ProfileReport.AssemblyLine("Stacks.coldSpot", None) -> 10.0
+    )
+    val report = ProfileReport.renderAssembly("bench", lines.map((line, samples) => line.encode -> samples))
+    assertTrue(report, report.contains("100 samples"))
+    assertTrue(report, report.contains("....[Hottest region 1]"))
+    assertTrue(report, report.contains(" 80.00%  +0x0004: sqrtsd %xmm0, %xmm0"))
+    assertTrue(report, report.contains("         +0x0008: ret"))
+    assertTrue(report, report.contains(" 90.00%  Stacks.hotSpot"))
+    assertTrue(report, report.contains(" 10.00%  Stacks.coldSpot"))
+    assertFalse(report, report.contains("....[Hottest region 2]"))
+
 end ProfilerTest

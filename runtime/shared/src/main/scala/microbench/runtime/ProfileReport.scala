@@ -17,11 +17,28 @@
  */
 package microbench.runtime
 
-/** Text profiles, such as `-prof stack`, in JMH's `StackProfiler` layout. Each detail is a group, such as a thread
-  * state, followed by its frames, one per line.
+/** Text profiles: `-prof stack` in JMH's `StackProfiler` layout, where each detail is a thread state followed by
+  * its frames, one per line, and `-prof perfasm` as annotated hottest regions.
   */
 object ProfileReport:
   val top = 10
+
+  /** The label of `perfasm` profiles, rendered as annotated disassembly rather than as stacks. */
+  val AssemblyLabel = "asm"
+
+  /** A detail of `perfasm`: an instruction and its offset in the function, or a whole function outside the hottest
+    * ones.
+    */
+  final case class AssemblyLine(function: String, instruction: Option[(Long, String)]):
+    def encode: String = function + instruction.fold("")((offset, text) => s"\n$offset\n$text")
+
+  object AssemblyLine:
+
+    def decode(detail: String): AssemblyLine = detail.split("\n", 3) match
+      case Array(function, offset, text) => AssemblyLine(function, Some(offset.toLong -> text))
+      case _                             => AssemblyLine(detail, None)
+
+  private def section(title: String): String = s"....[$title]" + "." * 60 + "\n"
 
   def render(benchmark: String, label: String, details: Vector[(String, Double)]): String =
     val total = details.map(_._2).sum
@@ -34,10 +51,10 @@ object ProfileReport:
     val out = new StringBuilder
     out ++= s"Secondary result \"$benchmark:$label\":\n"
     out ++= f"$total%.0f samples, ${details.size} distinct entries; top $top per thread state\n\n"
-    out ++= "....[Thread state distributions]" + "." * 60 + "\n"
+    out ++= section("Thread state distributions")
     byState.foreach((state, _, count) => out ++= s"${percent(count, total)}         $state\n")
     byState.foreach { (state, entries, stateTotal) =>
-      out ++= s"\n....[Thread state: $state]" + "." * 60 + "\n"
+      out ++= "\n" + section(s"Thread state: $state")
       entries.take(top).foreach { (detail, count) =>
         val frames = detail.split('\n').drop(1)
         out ++=
@@ -50,10 +67,36 @@ object ProfileReport:
     }
     out.result()
 
+  /** `perfasm`: details are encoded [[AssemblyLine]]s. */
+  def renderAssembly(benchmark: String, details: Vector[(String, Double)]): String =
+    val lines = details.map((detail, samples) => (AssemblyLine.decode(detail), samples))
+    val total = lines.map(_._2).sum
+    def percent(value: Double): String = if value == 0 then "       " else f"${100 * value / total}%6.2f%%"
+    val functions = lines.groupMapReduce(_._1.function)(_._2)(_ + _).toVector.sortBy(-_._2)
+    val annotated = lines
+      .collect { case (AssemblyLine(function, Some((offset, text))), samples) => (function, offset, text, samples) }
+      .groupBy(_._1)
+    val out = new StringBuilder
+    out ++= s"Secondary result \"$benchmark:$AssemblyLabel\":\n"
+    out ++= f"$total%.0f samples\n"
+    functions.filter((symbol, _) => annotated.contains(symbol)).zipWithIndex.foreach {
+      case ((symbol, samples), index) =>
+        out ++= "\n" + section(s"Hottest region ${index + 1}")
+        out ++= s"${percent(samples)} $symbol\n\n"
+        annotated(symbol).sortBy(_._2).foreach { (_, offset, text, samples) =>
+          out ++= f"${percent(samples)}  +0x$offset%04x: $text\n"
+        }
+    }
+    out ++= "\n" + section("Hottest functions")
+    functions.take(20).foreach { case (symbol, samples) => out ++= s"${percent(samples)}  $symbol\n" }
+    out.result()
+
   def renderAll(results: Vector[RunResult]): String =
     results.flatMap { run =>
       val name = run.descriptor.name + run.parameters.toVector.sorted.map((k, v) => s" [$k=$v]").mkString
-      run.profileDetails.map((label, details) => render(name, label, details))
+      run.profileDetails.map { (label, details) =>
+        if label == AssemblyLabel then renderAssembly(name, details) else render(name, label, details)
+      }
     }.mkString("\n")
 
 end ProfileReport

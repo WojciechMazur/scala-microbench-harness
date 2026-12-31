@@ -9,6 +9,7 @@ object ProfilerChecks:
   val verifyCompProfiler = taskKey[Unit]("Check -prof comp against compilations and a known deoptimization")
   val verifyStackProfiler = taskKey[Unit]("Check -prof stack against a known split of the work")
   val verifyPerfNormProfiler = taskKey[Unit]("Check -prof perfnorm against the time and steps per operation")
+  val verifyPerfasmProfiler = taskKey[Unit]("Check -prof perfasm against a known split of the work")
 
   /** One benchmark, with its parameters, and its secondary metrics: label -> (score, unit). */
   final case class Run(
@@ -116,8 +117,8 @@ object ProfilerChecks:
     assert(kib >= min && kib <= max, s"[$platform] footprint $kib KiB")
 
   /** Checks at least one pause per collection, and few short pauses while sleeping; 3 iterations of 500 ms are
-    * measured. As in JMH, the threshold is the largest oversleep seen while calibrating, so after a quiet calibration
-    * shorter stops count too: 1.8 pauses per collection on CI.
+    * measured. The runs set the threshold: by default it is the largest oversleep seen while calibrating, as in JMH,
+    * so that one long delay there hides most collections.
     */
   private def checkPauses(platform: String, runs: Vector[Run], log: Logger): Unit =
     def find(name: String) = runs.find(_.name == name).getOrElse(sys.error(s"[$platform] no $name"))
@@ -151,8 +152,18 @@ object ProfilerChecks:
     assert(unstable >= 1, s"[js] unstable benchmark did not deoptimize")
     assert(recompiled > compiled, s"[js] no recompilation after the deoptimization: $recompiled, $compiled")
 
-  /** Share of `hotSpot` among the RUNNABLE top frames in `hotSpot` and `coldSpot`, from the text report. */
-  private def hotShare(platform: String, report: String): Double =
+  /** `hotSpot` does 90% of the work of `hotSpot` and `coldSpot`, given each method's share of a profile. */
+  private def checkHotShare(platform: String, profiler: String, report: String, log: Logger)(
+      share: String => Double
+  ): Unit =
+    val (hot, cold) = (share("hotSpot"), share("coldSpot"))
+    assert(hot + cold > 0, s"[$platform] $profiler sampled neither method:\n$report")
+    val ratio = hot / (hot + cold)
+    log.info(f"[$platform] $profiler hotSpot: ${ratio * 100}%.1f%% of hotSpot and coldSpot samples, 90%% expected")
+    assert(ratio > 0.75 && ratio < 0.98, s"[$platform] $profiler hotSpot share $ratio:\n$report")
+
+  /** `hotSpot`'s share of the RUNNABLE top frames in `hotSpot` and `coldSpot`, from the text report. */
+  private def checkStack(platform: String, report: String, log: Logger): Unit =
     val section = report.linesIterator
       .dropWhile(!_.contains("[Thread state: RUNNABLE]"))
       .drop(1)
@@ -165,12 +176,11 @@ object ProfilerChecks:
     def body(method: String): Range =
       val start = source.indexWhere(_.contains(s"def $method(")) + 1
       start to start + source.drop(start).indexWhere(_.trim.isEmpty)
-    def share(method: String) = shares.filter { (frame, _) =>
-      frame.contains(method) || body(method).exists(line => frame.contains(s"ProfilerBenchmarks.scala:$line)"))
-    }.map(_._2).sum
-    val (hot, cold) = (share("hotSpot"), share("coldSpot"))
-    assert(hot + cold > 0, s"[$platform] neither method sampled:\n${section.mkString("\n")}")
-    hot / (hot + cold)
+    checkHotShare(platform, "stack", report, log) { method =>
+      shares.filter { (frame, _) =>
+        frame.contains(method) || body(method).exists(line => frame.contains(s"ProfilerBenchmarks.scala:$line)"))
+      }.map(_._2).sum
+    }
 
   /** CPU time per operation close to the measured time on one thread, and at least one instruction per step when the
     * machine counts instructions, which virtual machines may not.
@@ -186,7 +196,35 @@ object ProfilerChecks:
       assert(instructions >= (1 << 20), s"[$platform] $instructions instructions/op")
     }
 
+  /** `hotSpot`'s share of the samples in `hotSpot` and `coldSpot`, and a sample at or just after its square root. */
+  private def checkPerfasm(report: String, log: Logger): Unit =
+    val Function = raw"\s*([0-9.]+)%\s+(\S+)\s*".r
+    val functions = report.linesIterator
+      .dropWhile(!_.contains("[Hottest functions]"))
+      .drop(1)
+      .collect { case Function(share, name) => name -> share.toDouble }
+      .toMap
+    checkHotShare("native", "perfasm", report, log) { method =>
+      functions.collect { case (name, s) if name.endsWith("Stacks." + method) => s }.sum
+    }
+    val region = report.linesIterator
+      .dropWhile(line => !line.contains("Stacks.hotSpot") || !line.contains("%"))
+      .takeWhile(!_.startsWith("....["))
+      .toVector
+    // Samples skid onto the instructions just after the one that was slow.
+    def sampled(line: String) = line.trim.headOption.exists(_.isDigit)
+    val sampledSqrt = region.sliding(3).exists(lines => lines.head.contains("sqrt") && lines.exists(sampled))
+    assert(sampledSqrt, s"[native] no sample near the square root in hotSpot:\n${region.mkString("\n")}")
+
   val rootSettings: Seq[Setting[?]] = Seq(
+    verifyPerfasmProfiler := Def.uncached {
+      val root = baseDirectory.value
+      val log = streams.value.log
+      if platforms.contains("native") then
+        val file = root / "run" / "native" / "perfasm.txt"
+        IO.copyFile(file, evidence / "perfasm-native.txt")
+        checkPerfasm(IO.read(file), log)
+    },
     verifyPerfNormProfiler := Def.uncached {
       val root = baseDirectory.value
       val log = streams.value.log
@@ -202,9 +240,7 @@ object ProfilerChecks:
       for (platform, file) <- resultFiles(root, "stack.txt", Set("native", "js")) do
         val report = IO.read(file)
         IO.copyFile(file, evidence / s"stack-$platform.txt")
-        val share = hotShare(platform, report)
-        log.info(f"[$platform] hotSpot: ${share * 100}%.1f%% of hotSpot and coldSpot samples, 90%% expected")
-        assert(share > 0.75 && share < 0.98, s"[$platform] hotSpot share $share:\n$report")
+        checkStack(platform, report, log)
     },
     verifyCompProfiler := Def.uncached {
       val root = baseDirectory.value

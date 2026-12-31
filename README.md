@@ -157,6 +157,10 @@ scala-cli run . --js -- Example -rf json -rff results.json
 The `nativeMode` and `jsMode` directives matter: a debug build runs, but warns that its measurements are not
 representative. [examples/scala-cli](examples/scala-cli) is a complete project.
 
+If linking Native with Scala Native 0.5.14 fails with a `StackOverflowError` and hangs, give the linker a larger
+stack: `JAVA_TOOL_OPTIONS=-Xss8m scala-cli run . --native`, or in PowerShell
+`$env:JAVA_TOOL_OPTIONS="-Xss8m"; scala-cli run . --native`.
+
 ## Versioning
 
 Releases follow [Semantic Versioning](https://semver.org) from 1.0.0, published with `versionScheme := "semver-spec"`:
