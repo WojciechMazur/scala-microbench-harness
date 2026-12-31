@@ -107,7 +107,7 @@ jobs:
           - platform: js
             os: ubuntu-24.04
           - platform: native
-            os: macos-15
+            os: macos-latest
           # One Windows run keeps job objects and the MSVC toolchain covered. windows-latest ships MSVC 14.52,
           # whose STL requires Clang 22; the setup action pins LLVM 20.
           - platform: native
