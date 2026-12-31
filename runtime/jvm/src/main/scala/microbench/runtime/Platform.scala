@@ -106,7 +106,13 @@ object Platform extends ProcessPlatform:
     if supports(compiler) then base ++ compiler else base
 
   private def supports(arguments: Vector[String]): Boolean =
-    try Samplers.run((java +: arguments :+ "-version")*)._1 == 0
+    try
+      // Output is discarded rather than read, so that interrupting the caller ends the wait.
+      val process = new ProcessBuilder((java +: arguments :+ "-version").asJava)
+        .redirectErrorStream(true)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        .start()
+      process.waitFor() == 0
     catch case _: _root_.java.io.IOException => false
 
   private def benchmarkClass(descriptor: Descriptor): Option[Class[?]] =

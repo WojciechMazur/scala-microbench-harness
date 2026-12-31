@@ -225,7 +225,8 @@ object BenchmarkRunner:
         throw error
     finally
       if !Platform.isCallerInterrupted then
-        try if saved != completed.size then save()
+        // A custom output format can change results that were already saved.
+        try if observer.displaysResults || saved != completed.size then save()
         catch case error: Throwable => if primary != null then primary.addSuppressed(error) else throw error
         if !ForkOutputFailure.failed && !observer.displaysResults then
           try Reports.console(completed)
