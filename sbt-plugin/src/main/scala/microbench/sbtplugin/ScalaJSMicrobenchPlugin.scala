@@ -39,7 +39,7 @@ object ScalaJSMicrobenchPlugin extends AutoPlugin:
   private val host = "node-host.mjs"
 
   private val hostModules =
-    Seq(host, "progress-deadline.mjs", "worker-lifeline.mjs", "output-relay.mjs", "console-writer.mjs")
+    Seq(host, "progress-deadline.mjs", "worker-lifeline.mjs", "console-writer.mjs")
 
   /** The host is plain JavaScript shipped with the plugin; Node.js needs it on disk. */
   private def installHost(directory: File): File =

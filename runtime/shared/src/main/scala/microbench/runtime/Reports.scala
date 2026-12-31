@@ -40,15 +40,7 @@ object Reports:
   private def summary(primary: Vector[RunResult]): (Vector[String], Vector[Vector[String]]) =
     val results = expanded(primary)
     val names = results.flatMap(_.parameters.keys).distinct.sorted
-    val header = Vector(
-      "Benchmark",
-      "Mode",
-      "Threads",
-      "Samples",
-      "Score",
-      "Score Error (99.9%)",
-      "Unit"
-    ) ++ names.map("Param: " + _)
+    val header = ResultTable.header(names)
     val rows = results.map { r =>
       Vector(
         r.descriptor.name,

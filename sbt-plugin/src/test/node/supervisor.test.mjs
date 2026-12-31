@@ -34,6 +34,28 @@ function fixture(t, body, owner) {
   });
   return { child, pid, closed, output: () => output };
 }
+
+/** Runs `source` as a benchmark module: it must exit with 0, print `marker` and leave no files. */
+async function runHost(t, source, marker) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-host-test-'));
+  const module = path.join(directory, 'worker.mjs');
+  fs.writeFileSync(module, source);
+  const child = spawn(process.execPath, [launcher, module], {
+    env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
+  assert.equal(code, 0, output);
+  assert.ok(output.includes(marker), output);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ['worker.mjs']);
+}
+
 const announce = "console.log('WORKER_PID ' + process.pid); globalThis.__microbenchHost.progress('3 0 100000000\\n');\n";
 
 test('supervisor kills non-returning work when the monotonic lease expires', { timeout: 5000 }, async t => {
@@ -65,10 +87,7 @@ test('interrupting the supervisor also terminates its benchmark worker', { timeo
 });
 
 test('successful child exit without results is rejected and temporary files are removed', { timeout: 5000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-missing-result-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const module = path.join(directory, 'worker.mjs');
-  fs.writeFileSync(module, `
+  await runHost(t, `
     const host = globalThis.__microbenchHost;
     if (host.arguments[0] === '--benchmark-worker-v3') process.exit(0);
     else {
@@ -77,16 +96,7 @@ test('successful child exit without results is rejected and temporary files are 
       if (!rejected) throw new Error('Missing worker results were accepted');
       console.log('MISSING_RESULT_REJECTED');
     }
-  `);
-  const child = spawn(process.execPath, [launcher, module], { env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
-  const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
-  assert.equal(code, 0, output);
-  assert.match(output, /MISSING_RESULT_REJECTED/);
-  assert.deepEqual(fs.readdirSync(directory).sort(), ['worker.mjs']);
+  `, 'MISSING_RESULT_REJECTED');
 });
 
 test('hard-killing the supervisor terminates blocked synchronous work', { timeout: 5000 }, async t => {
@@ -134,10 +144,7 @@ test('hard-killing a synchronous coordinator terminates supervisor and worker', 
 });
 
 test('nonzero worker exit rejects even an already written result', { timeout: 5000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-crash-result-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const module = path.join(directory, 'worker.mjs');
-  fs.writeFileSync(module, `
+  await runHost(t, `
     const host = globalThis.__microbenchHost;
     if (host.arguments[0] === '--benchmark-worker-v3') {
       host.complete('{"iterations": []}');
@@ -149,18 +156,7 @@ test('nonzero worker exit rejects even an already written result', { timeout: 50
       if (!rejected) throw new Error('A failed worker result was accepted');
       console.log('CRASH_RESULT_REJECTED');
     }
-  `);
-  const child = spawn(process.execPath, [launcher, module], {
-    env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe']
-  });
-  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
-  const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
-  assert.equal(code, 0, output);
-  assert.match(output, /CRASH_RESULT_REJECTED/);
-  assert.deepEqual(fs.readdirSync(directory).sort(), ['worker.mjs']);
+  `, 'CRASH_RESULT_REJECTED');
 });
 
 
@@ -170,48 +166,8 @@ test('supervisor rejects an owner lost before supervisor initialization', { time
   assert.equal(result.code, 1, probe.output());
 });
 
-for (const channel of [1, 2]) {
-  test(`blocked inherited fd ${channel} cannot trap fork output replay`, { timeout: 7000 }, async t => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-output-blocked-'));
-    const module = path.join(directory, 'worker.mjs');
-    const outcome = path.join(directory, 'outcome');
-    fs.writeFileSync(module, `
-      import fs from 'node:fs';
-      const host = globalThis.__microbenchHost;
-      if (host.arguments[0] === '--benchmark-worker-v3') {
-        const buffer = Buffer.alloc(65536, 120);
-        for (let i = 0; i < 32; i++) fs.writeSync(${channel}, buffer);
-        host.complete(JSON.stringify({failureVersion: 1, benchmarkType: 'FixtureFailure', message: 'injected primary', completed: []}));
-      } else {
-        try { host.fork('{}', '100000000'); throw new Error('Blocked output accepted'); }
-        catch (error) {
-          if (error.code !== 'SCALA_BENCHMARK_OUTPUT') throw error;
-          fs.writeFileSync(${JSON.stringify(outcome)}, error.message);
-          process.exit(0);
-        }
-      }
-    `);
-    const child = spawn(process.execPath, [launcher, module], {
-      env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe']
-    });
-    // Neither output pipe is consumed. The result is recorded through a separate file.
-    t.after(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      child.stdout.destroy(); child.stderr.destroy();
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
-    const code = await new Promise((resolve, reject) => { child.on('exit', resolve); child.on('error', reject); });
-    assert.equal(code, 0);
-    assert.match(fs.readFileSync(outcome, 'utf8'), /output relay/);
-    assert.match(fs.readFileSync(outcome, 'utf8'), /FixtureFailure: injected primary/);
-    assert.deepEqual(fs.readdirSync(directory).sort(), ['outcome', 'worker.mjs']);
-  });
-}
-
 test('worker death during a partial result write rejects the payload', { timeout: 5000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-partial-result-'));
-  const module = path.join(directory, 'worker.mjs');
-  fs.writeFileSync(module, `
+  await runHost(t, `
     import fs from 'node:fs';
     const host = globalThis.__microbenchHost;
     if (host.arguments[0] === '--benchmark-worker-v3') {
@@ -222,26 +178,14 @@ test('worker death during a partial result write rejects the payload', { timeout
       try { host.fork('{}', '100000000'); }
       catch (error) { rejected = /Benchmark fork exited with/.test(error.message); }
       if (!rejected) throw new Error('Interrupted serialization was accepted');
+      console.log('PARTIAL_RESULT_REJECTED');
     }
-  `);
-  const child = spawn(process.execPath, [launcher, module], {
-    env: { ...process.env, TMPDIR: directory }, stdio: 'ignore'
-  });
-  t.after(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
-  const code = await new Promise((resolve, reject) => { child.on('exit', resolve); child.on('error', reject); });
-  assert.equal(code, 0);
-  assert.deepEqual(fs.readdirSync(directory).sort(), ['worker.mjs']);
+  `, 'PARTIAL_RESULT_REJECTED');
 });
 
 for (const scenario of ['success', 'crash', 'missing', 'timeout', 'gap']) {
   test(`fork event ${scenario} retains only published records and cleans its directory`, { timeout: 8000 }, async t => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-event-records-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const module = path.join(directory, 'events.mjs');
-    fs.writeFileSync(module, `
+    await runHost(t, `
       import fs from 'node:fs';
       import path from 'node:path';
       const host = globalThis.__microbenchHost;
@@ -254,7 +198,7 @@ for (const scenario of ['success', 'crash', 'missing', 'timeout', 'gap']) {
           scenario === 'timeout' ? "host.progress('3 0 100000000\\n'); while (true) {}" : "host.complete('[]');"}
       } else {
         let rejected = false;
-        try { host.fork(JSON.stringify({ events: true, directOutput: false }), '1000000000'); }
+        try { host.fork(JSON.stringify({ events: true }), '1000000000'); }
         catch (error) {
           rejected = true;
           if (${scenario !== 'gap'} && !error.benchmarkOutput?.includes('EVENT_PRIMARY_CAUSE')) throw new Error('Lost primary diagnostic');
@@ -265,27 +209,13 @@ for (const scenario of ['success', 'crash', 'missing', 'timeout', 'gap']) {
         if (host.takeEvents().length) throw new Error('Events were delivered twice');
         console.log('EVENT_RECORDS_OK');
       }
-    `);
-    const child = spawn(process.execPath, [launcher, module], {
-      env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe']
-    });
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-    let output = '';
-    child.stdout.on('data', chunk => { output += chunk; });
-    child.stderr.on('data', chunk => { output += chunk; });
-    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
-    assert.equal(code, 0, output);
-    assert.match(output, /EVENT_RECORDS_OK/);
-    assert.deepEqual(fs.readdirSync(directory).sort(), ['events.mjs']);
+    `, 'EVENT_RECORDS_OK');
   });
 }
 
 for (const scenario of ['success', 'crash', 'missing', 'timeout']) {
   test(`separate binary user channels survive ${scenario} and unlink before draining`, { timeout: 8000 }, async t => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'benchmark-user-streams-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const module = path.join(directory, 'user.mjs');
-    fs.writeFileSync(module, `
+    await runHost(t, `
       import fs from 'node:fs';
       const host = globalThis.__microbenchHost;
       const bytes = Array.from({length: 20000}, (_, index) => index & 255);
@@ -299,12 +229,12 @@ for (const scenario of ['success', 'crash', 'missing', 'timeout']) {
       } else {
         let rejected = false;
         try {
-          const result = JSON.parse(host.fork(JSON.stringify({stdio: true, directOutput: false}), '1000000000'));
+          const result = JSON.parse(host.fork(JSON.stringify({stdio: true}), '1000000000'));
           if (!result.output.includes('BOOTSTRAP-DIAGNOSTIC')) throw new Error('Lost bootstrap output');
           if (result.output.includes('FRAMEWORK')) throw new Error('Mixed output provenance');
         } catch(error) { rejected = true; }
         if (rejected !== ${scenario !== 'success'}) throw new Error('Unexpected status');
-        if (fs.readdirSync(${JSON.stringify(directory)}).some(name => name.startsWith('microbench-'))) throw new Error('RPC directory retained');
+        if (fs.readdirSync(process.env.TMPDIR).some(name => name.startsWith('microbench-'))) throw new Error('RPC directory retained');
         const read = channel => {
           const chunks = []; let next;
           while ((next = host.readUserOutput(channel)).length) {
@@ -321,17 +251,6 @@ for (const scenario of ['success', 'crash', 'missing', 'timeout']) {
         if (host.readUserOutput(1).length) throw new Error('Repeated user output');
         console.log('USER_CHANNELS_OK');
       }
-    `);
-    const child = spawn(process.execPath, [launcher, module], {
-      env: { ...process.env, TMPDIR: directory }, stdio: ['ignore', 'pipe', 'pipe']
-    });
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-    let output = '';
-    child.stdout.on('data', chunk => { output += chunk; });
-    child.stderr.on('data', chunk => { output += chunk; });
-    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
-    assert.equal(code, 0, output);
-    assert.match(output, /USER_CHANNELS_OK/);
-    assert.deepEqual(fs.readdirSync(directory).sort(), ['user.mjs']);
+    `, 'USER_CHANNELS_OK');
   });
 }

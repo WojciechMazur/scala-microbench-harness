@@ -19,13 +19,11 @@ package microbench.runtime
 
 import scala.jdk.CollectionConverters.*
 
-import microbench.internal.reporting.JsonString
+import microbench.internal.reporting.JsonString.quote
 import org.openjdk.jmh.annotations.Mode
 
 /** JMH-compatible JSON results. */
 private[runtime] object JsonReport:
-
-  def quote(text: String): String = JsonString.quote(text)
 
   private def number(value: Double): String =
     if value.isFinite then value.toString
@@ -60,12 +58,8 @@ private[runtime] object JsonReport:
         "rawDataHistogram" -> array(
           run.forks.map(fork =>
             array(fork.map { iteration =>
-              val merged = new SampleBuffer
-              iteration.workers.foreach(r => merged.merge(r.samples))
-              array(merged.entries.map { case (v, n) =>
-                array(
-                  Vector(number(v / Execution.unitNanos(c.unit)), n.toString)
-                )
+              array(SampleBuffer.scaled(iteration.workers, c.unit).map { case (value, count) =>
+                array(Vector(number(value), count.toString))
               })
             })
           )

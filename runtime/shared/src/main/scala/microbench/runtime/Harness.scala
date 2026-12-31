@@ -40,7 +40,7 @@ object Harness:
 final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](using q):
   import quotes.reflect.*
 
-  private val blank = "blank_blank_blank_2014"
+  private val blank = Fork.BLANK_ARGS
   private val trial = 0
   private val invocation = 2
 
@@ -655,7 +655,7 @@ final private class HarnessMacro[Q <: Quotes](q: Q) extends BenchmarkSymbols[Q](
       }
       val guarded = annotated.map { id =>
         val body = helpers(id, setup, invocation, access.state(id), access)
-        '{ ${ access.environment }.guarded(${ Expr(id) }, 2, ${ Expr(setup) })($body) }.asTerm
+        '{ ${ access.environment }.guarded(${ Expr(id) }, ${ Expr(invocation) }, ${ Expr(setup) })($body) }.asTerm
       }
       (annotated.nonEmpty, sequence(guarded))
 

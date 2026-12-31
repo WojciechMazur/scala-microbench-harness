@@ -19,6 +19,10 @@ package microbench.internal.reporting
 
 object ResultTable:
 
+  def header(parameters: Vector[String]): Vector[String] =
+    Vector("Benchmark", "Mode", "Threads", "Samples", "Score", "Score Error (99.9%)", "Unit") ++
+      parameters.map("Param: " + _)
+
   def latex(header: Vector[String], rows: Vector[Vector[String]]): String =
     def cell(value: String): String = value.flatMap {
       case '\\' => "\\textbackslash{}"

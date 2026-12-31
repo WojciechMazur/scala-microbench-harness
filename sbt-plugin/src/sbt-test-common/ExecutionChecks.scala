@@ -7,18 +7,13 @@ object ExecutionChecks:
   def settings(backend: String): Seq[Setting[?]] = Seq(
     verifyExecution := Def.uncached {
       val directory = baseDirectory.value
-      val repository = FixtureBuild.root
-      val evidence = repository / "target/execution-parity/platforms" / backend
+      val evidence = FixtureBuild.evidence / "platforms" / backend
       IO.createDirectory(evidence)
       val converter = fileConverter.value
       val dependencies = (Compile / dependencyClasspath).value
         .map(entry => converter.toPath(entry.data).toFile)
         .filter(path => path.isFile && (path.getName.startsWith("microbench-") || path.getName.startsWith("jmh-")))
-      val plugins = (Compile / scalacOptions).value
-        .filter(_.startsWith("-Xplugin:"))
-        .flatMap(_.stripPrefix("-Xplugin:").split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-        .map(file)
-        .filter(_.isFile)
+      val plugins = FixtureBuild.compilerPlugins((Compile / scalacOptions).value)
       val fixtureSources = (Compile / sources).value
       def fingerprint(path: File): ujson.Value =
         val hash = FixtureBuild.sha256(path)

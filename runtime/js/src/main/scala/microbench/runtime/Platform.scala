@@ -153,13 +153,13 @@ object Platform:
         "comp",
         "V8 does not trace WebAssembly tier-up as it does JavaScript compilations"
       )
-    else V8CompilerProfiler(),
+    else V8CompilerProfiler,
     if isWasm then
       Profilers.unavailable(
         "stack",
         "V8 attributes WebAssembly samples to unnamed functions, with inlined callees merged into their callers"
       )
-    else V8StackProfiler(),
+    else V8StackProfiler,
     Profilers.unavailable(
       "perfnorm",
       "the Node.js host does not run perf yet"
@@ -255,7 +255,6 @@ object Platform:
       failOnError = failOnError,
       events = observer ne RunObserver.Disabled,
       stdio = true,
-      directOutput = false,
       suite = suite,
       warmups = bulk,
       index = descriptor.index,
@@ -272,14 +271,6 @@ object Platform:
           returned = true
           result
         catch
-          case error: js.JavaScriptException
-              if js.typeOf(error.exception) == "object" && error.exception != null &&
-                error.exception
-                  .asInstanceOf[js.Dynamic]
-                  .code
-                  .asInstanceOf[js.UndefOr[String]]
-                  .contains("SCALA_BENCHMARK_OUTPUT") =>
-            throw ForkOutputFailure.fail(error.getMessage, error)
           case error: js.JavaScriptException =>
             if js.typeOf(error.exception) == "object" && error.exception != null then
               val captured = error.exception.asInstanceOf[js.Dynamic].benchmarkOutput.asInstanceOf[js.UndefOr[String]]

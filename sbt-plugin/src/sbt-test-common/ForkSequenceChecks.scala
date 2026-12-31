@@ -2,7 +2,6 @@ import java.util.concurrent.TimeUnit
 
 import scala.jdk.CollectionConverters.*
 
-import pl.project13.scala.sbt.JmhPlugin.JmhKeys.*
 import sbt.{*, given}
 import sbt.Keys.*
 
@@ -12,40 +11,12 @@ object ForkSequenceChecks:
   def settings(backend: String): Seq[Setting[?]] = Seq(
     verifyForkSequence := Def.uncached {
       val directory = baseDirectory.value
-      val targetDirectory = target.value
-      val files = (targetDirectory ** "*").get().filter(_.isFile)
-      def artifact(name: String): File = files.find(_.getName == name).getOrElse(sys.error("Missing " + name))
-      val converter = fileConverter.value
-      val classpath = (Jmh / fullClasspath).value.map(e => converter.toPath(e.data).toString)
       val support = file(sys.props("microbench.scripted.support"))
-      val repository = FixtureBuild.root
-      val hook = support.getParentFile / "test/fixtures/fork-sequence/journal-host.mjs"
-      val command =
-        if backend == "jvm" then
-          Vector(
-            java.nio.file.Paths
-              .get(
-                sys.props("java.home"),
-                "bin",
-                if sys.props("os.name").startsWith("Windows") then "java.exe" else "java"
-              )
-              .toString,
-            "-Djmh.ignoreLock=true",
-            "-classpath",
-            classpath.mkString(java.io.File.pathSeparator),
-            "org.openjdk.jmh.Main"
-          )
-        else if backend == "native" then
-          Vector(files.find(f => f.canExecute && Set("benchmarks", "benchmarks.exe")(f.getName)).get.getAbsolutePath)
-        else
-          Vector(
-            "node",
-            "--import",
-            hook.getAbsolutePath,
-            artifact("node-host.mjs").getAbsolutePath,
-            files.find(f => f.getName == "main.js" && f.getPath.contains("-opt/")).get.getAbsolutePath
-          )
-      val evidence = repository / "target/execution-parity/fork-sequence" / backend
+      val command = FixtureBuild.preloading(
+        FixtureBuild.benchmarkCommand(backend).value,
+        FixtureBuild.fixtures / "fork-sequence/journal-host.mjs"
+      )
+      val evidence = FixtureBuild.evidence / "fork-sequence" / backend
       IO.delete(evidence); IO.createDirectory(evidence)
       var observations = Vector.empty[ujson.Value]
       def probe(id: String, boundary: String, fail: Int, warmups: Int, foe: Boolean, format: String = "json"): Unit =
@@ -110,9 +81,7 @@ object ForkSequenceChecks:
           var names = Vector.empty[String]
           var perBenchmark = Vector.empty[ujson.Value]
           if format == "json" then
-            val results =
-              if report.exists() && IO.read(report).trim.nonEmpty then ujson.read(IO.read(report)).arr.toVector
-              else Vector.empty
+            val results = FixtureBuild.results(report)
 
             results.foreach { row =>
               names :+= row("benchmark").str
@@ -232,13 +201,7 @@ object ForkSequenceChecks:
             "os" -> sys.props("os.name"),
             "jdk" -> sys.props("java.runtime.version"),
             "files" -> ujson.Arr.from(
-              fixtureSources.map(f =>
-                ujson.Obj(
-                  "file" -> f.getName,
-                  "sha256" ->
-                    FixtureBuild.sha256(f)
-                )
-              )
+              fixtureSources.map(FixtureBuild.fingerprint)
             )
           ),
           indent = 2

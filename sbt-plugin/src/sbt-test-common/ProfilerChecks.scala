@@ -90,7 +90,7 @@ object ProfilerChecks:
   end checkPlatform
 
   /** Platforms whose profiler results are checked. */
-  private val platforms = FixtureBuild.selectedPlatforms.filter(Set("jvm", "native", "js", "wasm"))
+  private val platforms = FixtureBuild.selectedPlatforms
 
   /** Each checked platform's result file `name` among `on`, and SMH's JVM result when the JVM runs. */
   private def resultFiles(root: File, name: String, on: Set[String] = platforms.toSet): Seq[(String, File)] =

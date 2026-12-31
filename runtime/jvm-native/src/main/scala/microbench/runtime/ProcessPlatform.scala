@@ -41,8 +41,8 @@ trait ProcessPlatform:
   def requestGC(): Unit = System.gc()
   def processorCount: Int = Runtime.getRuntime().availableProcessors()
   def validate(config: Configuration): Unit = ()
-  def metadataSection: String = "native"
-  def runtimeVersion: String = "native"
+  def metadataSection: String
+  def runtimeVersion: String
   def inventory: Vector[String] = Registry.names
   def buildMetadata: Vector[(String, String)] = Registry.buildInfo
 

@@ -30,6 +30,10 @@ final case class ProfilerResult(
     detail: String = ""
 )
 
+object ProfilerResult:
+  /** Results a worker may report for one iteration, over all profilers. */
+  val MaxPerIteration = 100000
+
 /** A profiler attached to one trial. Iteration hooks run on the coordinator, worker hooks on each worker. */
 trait ProfilerSession:
   def workerStart(worker: Int): Unit = ()

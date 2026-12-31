@@ -22,7 +22,7 @@ import org.openjdk.jmh.results.AggregationPolicy
 /** `-prof comp` on Node.js: V8 traces its optimizing compilations and deoptimizations during measurement iterations.
   * V8 prints the traces on the fork's output, where the coordinating process counts and removes them.
   */
-final class V8CompilerProfiler extends Profiler:
+object V8CompilerProfiler extends Profiler:
   def name: String = "comp"
   def description: String = "V8 optimizing compilations and deoptimizations, from --trace-opt and --trace-deopt"
 
@@ -42,9 +42,8 @@ final class V8CompilerProfiler extends Profiler:
       Map.empty
 
   override def forkOutput(options: Map[String, String], output: String): (String, Vector[ProfilerResult]) =
-    V8CompilerProfiler.extract(output)
+    extract(output)
 
-object V8CompilerProfiler:
   private val Compiled = raw"\[completed compiling .* - took ([0-9.]+), ([0-9.]+), ([0-9.]+) ms\]".r.unanchored
 
   private val tracePrefixes = Vector(

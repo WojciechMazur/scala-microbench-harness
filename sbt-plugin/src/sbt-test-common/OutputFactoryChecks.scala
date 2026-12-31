@@ -25,9 +25,8 @@ object OutputFactoryChecks:
 
   def settings(backend: String): Seq[Def.Setting[?]] = Seq(
     verifyOutputFactory := Def.uncached {
-      val repository = FixtureBuild.root
       val directory = baseDirectory.value
-      val evidence = repository / "target/execution-parity/output-factory" / backend
+      val evidence = FixtureBuild.evidence / "output-factory" / backend
       IO.createDirectory(evidence)
       val files = (directory * "output-factory-*.txt").get().filter(_.isFile)
       assert(files.size == 111, s"Expected 111 transcripts, got ${files.size}")

@@ -134,7 +134,9 @@ object AsmProfiler extends Profiler:
     */
   def parsePerfScript(text: String, executable: String): Vector[(Pc, Long)] =
     val Entry = raw"\s*[0-9a-f]+\s+(.+?)\+0x([0-9a-f]+)\s+\((.+)\)\s*".r
-    text.linesIterator.toVector.groupMapReduce(identity)(_ => 1L)(_ + _).toVector.collect {
+    val lines = scala.collection.mutable.HashMap.empty[String, Long].withDefaultValue(0L)
+    text.linesIterator.foreach(line => lines(line) += 1)
+    lines.toVector.collect {
       case (Entry(symbol, offset, `executable`), count) =>
         Pc(symbol, java.lang.Long.parseLong(offset, 16)) -> count
     }.groupMapReduce(_._1)(_._2)(_ + _).toVector
@@ -159,8 +161,8 @@ object AsmProfiler extends Profiler:
       else Samplers.run("objdump", "-d", "--no-show-raw-insn", s"--disassemble=$symbol", executable)
     if status != 0 then Vector.empty else parseObjdump(text)
 
-  /** Results perfasm reports at most: the worker's codec accepts 100000 per iteration, for every profiler. */
-  val maxResults = 50000
+  /** Results perfasm reports at most, leaving room for the other profilers. */
+  val maxResults: Int = ProfilerResult.MaxPerIteration / 2
 
   /** Instructions annotated at most per function. */
   val maxInstructions = 4000

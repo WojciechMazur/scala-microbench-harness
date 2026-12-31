@@ -22,6 +22,7 @@ import java.io.{OutputStream, PrintStream}
 import scala.jdk.CollectionConverters.*
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.infra.BenchmarkParams
 import org.openjdk.jmh.runner.format.OutputFormat
 
 private[runtime] object FormatObserver:
@@ -45,7 +46,7 @@ final private[runtime] class FormatObserver(sink: OutputFormat) extends RunObser
 
   private val trials = scala.collection.mutable.ArrayBuffer.empty[
     (
-        org.openjdk.jmh.infra.BenchmarkParams,
+        BenchmarkParams,
         scala.collection.mutable.ArrayBuffer[org.openjdk.jmh.results.IterationResult]
     )
   ]
@@ -104,24 +105,22 @@ final private[runtime] class FormatObserver(sink: OutputFormat) extends RunObser
   override def startRun(): Unit = invoke(sink.startRun())
 
   override def startBenchmark(d: Descriptor, mode: Mode, c: Configuration, p: Map[String, String]): Unit =
-    val descriptor = d.configured(c)
-    val resolved = descriptor.resolve(c)
-    invoke(
-      sink.startBenchmark(
-        Infrastructure.benchmark(
-          descriptor,
-          mode,
-          if mode == Mode.SingleShotTime then resolved.copy(synchIterations = false) else resolved,
-          p
-        )
-      )
-    )
+    invoke(sink.startBenchmark(resolve(d, mode, c, p)._3))
 
-  override def trial(d: Descriptor, mode: Mode, c: Configuration, p: Map[String, String]): TrialObserver =
+  /** The descriptor and configuration a trial runs with, and JMH's parameters describing them. */
+  private def resolve(
+      d: Descriptor,
+      mode: Mode,
+      c: Configuration,
+      p: Map[String, String]
+  ): (Descriptor, Configuration, BenchmarkParams) =
     val descriptor = d.configured(c)
     val resolved = descriptor.resolve(c)
     val actual = if mode == Mode.SingleShotTime then resolved.copy(synchIterations = false) else resolved
-    val params = Infrastructure.benchmark(descriptor, mode, actual, p)
+    (descriptor, actual, Infrastructure.benchmark(descriptor, mode, actual, p))
+
+  override def trial(d: Descriptor, mode: Mode, c: Configuration, p: Map[String, String]): TrialObserver =
+    val (descriptor, actual, params) = resolve(d, mode, c, p)
     val measurements = scala.collection.mutable.ArrayBuffer.empty[org.openjdk.jmh.results.IterationResult]
     trials += params -> measurements
     new TrialObserver:

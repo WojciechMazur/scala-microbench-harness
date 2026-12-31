@@ -20,6 +20,7 @@ package microbench.runtime
 import scala.jdk.CollectionConverters.*
 
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.infra.BenchmarkParams
 import org.openjdk.jmh.results.{
   AggregationPolicy,
   IterationResultMetaData,
@@ -55,10 +56,9 @@ private[runtime] object PublicResults:
       statistics,
       run.unit,
       run.scalar.fold(
-        if run.summed || (worker && run.mode == Mode.Throughput) then AggregationPolicy.SUM
-        else AggregationPolicy.AVG
+        if worker && run.mode == Mode.Throughput then AggregationPolicy.SUM else AggregationPolicy.AVG
       )(_._1),
-      scalar = run.metricKind == "EVENTS" || run.scalar.nonEmpty,
+      scalar = run.scalar.nonEmpty,
       derivative = run.metricKind == "DERIVATIVE"
     )
 
@@ -86,13 +86,8 @@ private[runtime] object PublicResults:
           measurementTime = c.warmupTime
         )
       else c
-    val converted = apply(RunResult(d, mode, scoring, parameters, Vector(Vector(result)), ClockCalibration(1, 1)))
-      .getBenchmarkResults()
-      .iterator()
-      .next()
-      .getIterationResults()
-      .iterator()
-      .next()
+    val converted =
+      snapshot(RunResult(d, mode, scoring, parameters, Vector(Vector(result)), ClockCalibration(1, 1)), params, result)
     val value = new org.openjdk.jmh.results.IterationResult(
       params,
       if warmup then params.getWarmup() else params.getMeasurement(),
@@ -102,74 +97,58 @@ private[runtime] object PublicResults:
     value.addResults(converted.getRawSecondaryResults().values())
     value
 
-  end iteration
+  private def primary(run: RunResult, worker: Boolean = false): Result[?] =
+    metric(run, ResultRole.PRIMARY, run.descriptor.name.split('.').last, worker)
+
+  /** One measured iteration of `run`, with every worker's observations. */
+  private def snapshot(
+      run: RunResult,
+      params: BenchmarkParams,
+      iteration: IterationResult
+  ): org.openjdk.jmh.results.IterationResult =
+    def workerView(worker: RawResult, counters: Vector[CounterDefinition] = Vector.empty): RunResult =
+      val score = Execution.aggregate(run.mode, run.configuration, Vector(worker))
+      run.copy(
+        descriptor = run.descriptor.copy(members = Vector.empty, counters = counters),
+        forks = Vector(Vector(IterationResult(score, Vector(worker))))
+      )
+    val raw = iteration.workers.map(worker => primary(workerView(worker), worker = true))
+    val rawSecondary = iteration.workers.zipWithIndex.flatMap { case (worker, index) =>
+      val member = Option.when(run.descriptor.members.size > 1) {
+        val subgroup = run.descriptor.worker(index, run.configuration.threads).getSubgroupIndex()
+        metric(workerView(worker), ResultRole.SECONDARY, run.descriptor.members(subgroup).name, worker = true)
+      }
+      // Counter observations are worker-local; group/member labels are retained separately.
+      val observed =
+        run.descriptor.counters.filter(c => worker.auxiliary.exists(v => v.name == c.name && v.kind == c.kind))
+      member ++ workerView(worker, observed).auxiliaryResults.map { case (label, value) =>
+        metric(value, ResultRole.SECONDARY, label, worker = true)
+      }
+    }
+    def operations(all: Boolean): Long = Execution.operations(
+      run.mode,
+      run.configuration,
+      iteration.workers,
+      run.configuration.measurementBatchSize,
+      all
+    )
+    val view = run.copy(forks = Vector(Vector(iteration)))
+    ResultSnapshots.iteration(
+      params,
+      params.getMeasurement(),
+      new IterationResultMetaData(operations(true), operations(false)),
+      raw.asJava,
+      rawSecondary.asJava,
+      primary(view),
+      secondary(view)
+    )
+
+  end snapshot
 
   def apply(run: RunResult): org.openjdk.jmh.results.RunResult =
     val params = Infrastructure.benchmark(run.descriptor, run.mode, run.configuration, run.parameters)
     val forks = run.forks.map { fork =>
-      val iterations = fork.map { iteration =>
-        val view = run.copy(forks = Vector(Vector(iteration)))
-        val raw = iteration.workers.map { worker =>
-          val observation = run.copy(
-            descriptor = run.descriptor.copy(members = Vector.empty, counters = Vector.empty),
-            forks = Vector(
-              Vector(IterationResult(Execution.aggregate(run.mode, run.configuration, Vector(worker)), Vector(worker)))
-            )
-          )
-          metric(observation, ResultRole.PRIMARY, run.descriptor.name.split('.').last, worker = true)
-        }
-        val rawSecondary = iteration.workers.zipWithIndex.flatMap { case (worker, index) =>
-          val perWorker = run.copy(forks =
-            Vector(
-              Vector(IterationResult(Execution.aggregate(run.mode, run.configuration, Vector(worker)), Vector(worker)))
-            )
-          )
-          val member = if run.descriptor.members.size > 1 then
-            val label =
-              run.descriptor.members(run.descriptor.worker(index, run.configuration.threads).getSubgroupIndex()).name
-            Vector(
-              metric(
-                perWorker.copy(descriptor = perWorker.descriptor.copy(members = Vector.empty, counters = Vector.empty)),
-                ResultRole.SECONDARY,
-                label,
-                worker = true
-              )
-            )
-          else Vector.empty
-          // Counter observations are worker-local; group/member labels are retained separately.
-          val counters = perWorker
-            .copy(descriptor =
-              perWorker.descriptor.copy(
-                members = Vector.empty,
-                counters = perWorker.descriptor.counters.filter(c =>
-                  worker.auxiliary.exists(v => v.name == c.name && v.kind == c.kind)
-                )
-              )
-            )
-            .secondaryResults
-            .filterNot(_._2.metricKind == "DERIVATIVE")
-            .map { case (label, value) =>
-              metric(value, ResultRole.SECONDARY, label, worker = true)
-            }
-          member ++ counters
-        }
-        def operations(all: Boolean): Long = Execution.operations(
-          run.mode,
-          run.configuration,
-          iteration.workers,
-          run.configuration.measurementBatchSize,
-          all
-        )
-        ResultSnapshots.iteration(
-          params,
-          params.getMeasurement(),
-          new IterationResultMetaData(operations(true), operations(false)),
-          raw.asJava,
-          rawSecondary.asJava,
-          metric(view, ResultRole.PRIMARY, run.descriptor.name.split('.').last),
-          secondary(view)
-        )
-      }
+      val iterations = fork.map(snapshot(run, params, _))
       val view = run.copy(forks = Vector(fork))
       val metadata = fork.headOption
         .flatMap(_.trial)
@@ -186,7 +165,7 @@ private[runtime] object PublicResults:
       ResultSnapshots.benchmark(
         params,
         new java.util.ArrayList(iterations.asJava),
-        metric(view, ResultRole.PRIMARY, run.descriptor.name.split('.').last),
+        primary(view),
         secondary(view),
         metadata
       )
@@ -194,7 +173,7 @@ private[runtime] object PublicResults:
     ResultSnapshots.run(
       params,
       new java.util.ArrayList(forks.asJava),
-      metric(run, ResultRole.PRIMARY, run.descriptor.name.split('.').last),
+      primary(run),
       secondary(run)
     )
 

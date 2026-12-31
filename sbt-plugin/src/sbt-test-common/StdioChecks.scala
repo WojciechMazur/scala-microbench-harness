@@ -11,9 +11,8 @@ object StdioChecks:
 
   def settings(backend: String): Seq[Def.Setting[?]] = Seq(
     verifyStdio := Def.uncached {
-      val root = FixtureBuild.root
       val directory = baseDirectory.value
-      val evidence = root / "target/execution-parity/stdio" / backend
+      val evidence = FixtureBuild.evidence / "stdio" / backend
       IO.createDirectory(evidence)
       val files = (directory * "stdio-*.txt").get().filter(_.isFile)
       assert(files.size == 64, s"Expected 64 channel transcripts, found ${files.size}")

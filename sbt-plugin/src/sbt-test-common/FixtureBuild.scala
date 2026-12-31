@@ -103,6 +103,22 @@ object FixtureBuild:
   def sha256(path: File): String =
     java.security.MessageDigest.getInstance("SHA-256").digest(IO.readBytes(path)).map(b => f"${b & 0xff}%02x").mkString
 
+  /** A file's name and hash, as provenance records list them. */
+  def fingerprint(path: File): ujson.Value = ujson.Obj("file" -> path.getName, "sha256" -> sha256(path))
+
+  /** Compiler plugins that `scalacOptions` load. */
+  def compilerPlugins(options: Seq[String]): Seq[File] =
+    options
+      .filter(_.startsWith("-Xplugin:"))
+      .flatMap(_.stripPrefix("-Xplugin:").split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
+      .map(file)
+      .filter(_.isFile)
+
+  /** The benchmarks in a JSON report; none when the run failed before writing one. */
+  def results(report: File): Vector[ujson.Value] =
+    if report.exists() && IO.read(report).trim.nonEmpty then ujson.read(IO.read(report)).arr.toVector
+    else Vector.empty
+
   /** Fixture directory with the host services of a platform: processes or the Node.js host. */
   def host(platform: String): String = if platform == "jvm" || platform == "native" then "process" else "js"
 
@@ -142,6 +158,10 @@ object FixtureBuild:
           artifact("linked module")(f => f.getName == "main.js" && f.getPath.contains("-opt/"))
         )
   }
+
+  /** A [[benchmarkCommand]] that also preloads a module, when it starts Node.js. */
+  def preloading(command: Vector[String], module: File): Vector[String] =
+    if command.head == "node" then Vector("node", "--import", module.getAbsolutePath) ++ command.tail else command
 
   /** Restricts compilation to the named source files. */
   def only(names: String*): Seq[Setting[?]] =

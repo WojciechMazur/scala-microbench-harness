@@ -28,6 +28,14 @@ import microbench.internal.StudentT
 
 final class SampleBuffer extends microbench.internal.SamplingHistogram
 
+object SampleBuffer:
+
+  /** The workers' samples merged, as (time in `unit`, count). */
+  private[runtime] def scaled(workers: Vector[RawResult], unit: String): Vector[(Double, Long)] =
+    val merged = new SampleBuffer
+    workers.foreach(worker => merged.merge(worker.samples))
+    merged.entries.map((nanos, count) => nanos / Execution.unitNanos(unit) -> count)
+
 final case class Statistics(values: Vector[(Double, Long)], sampled: Boolean = false):
   val count: Long = values.map(_._2).sum
 

@@ -13,8 +13,7 @@ object RunnerFailureChecks:
     verifyRunnerFailures := Def.uncached {
       val directory = baseDirectory.value
       val command = FixtureBuild.benchmarkCommand(backend).value
-      val repository = FixtureBuild.root
-      val evidence = repository / "target/execution-parity/runner-failures" / backend
+      val evidence = FixtureBuild.evidence / "runner-failures" / backend
       IO.delete(evidence); IO.createDirectory(evidence)
       var observations = Vector.empty[ujson.Value]
       def run(id: String, args: Vector[String]): Unit =
@@ -35,9 +34,7 @@ object RunnerFailureChecks:
             child.waitFor(10, TimeUnit.MILLISECONDS)
           assert(!child.isAlive, id + ": watchdog expired")
           assert(children.forall(!_.isAlive), id + ": surviving child")
-          val results =
-            if report.exists() && IO.read(report).trim.nonEmpty then ujson.read(IO.read(report)).arr.toVector
-            else Vector.empty
+          val results = FixtureBuild.results(report)
           val text = IO.read(log)
           assert(
             text.contains(if id.startsWith("bulk") then "warmup failure:" else "embedded failure:"),
