@@ -363,7 +363,7 @@ object Main:
           failure.setProperty("version", "1")
           failure.setProperty("type", error.getClass.getName)
           failure.setProperty("message", Option(error.getMessage).getOrElse(""))
-          val output = new FileOutputStream(Paths.get(args(2)).resolveSibling("failure.properties").toFile)
+          val output = new FileOutputStream(files.failurePath.toFile)
           try failure.store(output, "Benchmark failure")
           finally output.close()
           return
@@ -446,7 +446,7 @@ object Main:
           }
           RawResult(operations, elapsed, samples, auxiliary, allInvocations)
         }
-        val profiles = Vector.fill(count(100000)) {
+        val profiles = Vector.fill(count(ProfilerResult.MaxPerIteration)) {
           ProfilerResult(
             label = in.readUTF(),
             unit = in.readUTF(),

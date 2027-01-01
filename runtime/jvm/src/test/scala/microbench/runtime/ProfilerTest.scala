@@ -170,9 +170,9 @@ class ProfilerTest:
                    |1000000000,,instructions:u,750000000,50.00,,
                    |<not supported>,,L1-icache-load-misses:u,0,100.00,,
                    |""".stripMargin
-    val counts = PerfNormProfiler.parse(output).toMap
+    val counts = PerfNormProfiler.parse(output)
     assertEquals(Map("task-clock" -> 1500.25, "cycles:u" -> 3e9, "instructions:u" -> 3e9), counts)
-    val results = PerfNormProfiler.normalize(counts.toVector, 1000).map(r => r.label -> r).toMap
+    val results = PerfNormProfiler.normalize(counts, 1000).map(r => r.label -> r).toMap
     assertEquals(1.50025, results("task-clock").value, 1e-12)
     assertEquals("#/op", results("instructions:u").unit)
     assertEquals(3e6, results("instructions:u").value, 0.0)

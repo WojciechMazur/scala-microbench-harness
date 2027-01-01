@@ -9,8 +9,7 @@ object AggregationChecks:
 
   def settings(backend: String): Seq[Setting[?]] = Seq(
     verifyAggregation := Def.uncached {
-      val repository = FixtureBuild.root
-      val evidence = repository / "target/execution-parity/aggregation" / backend
+      val evidence = FixtureBuild.evidence / "aggregation" / backend
       IO.createDirectory(evidence)
       val directory = baseDirectory.value
       // Benchmark output goes to the process's own stdout on every platform, as in JMH.
@@ -59,7 +58,6 @@ object AggregationChecks:
       IO.copyFile(directory / "zero-operations.json", evidence / "zero-operations.json")
       val actual = ujson.Obj.from(observations.map { case (key, values) => key -> ujson.Arr.from(values) })
       IO.write(evidence / "observations.json", ujson.write(actual, indent = 2))
-      IO.write(evidence / "execution.log", log)
       val converter = fileConverter.value
       val fixtureSources = (Compile / sources).value
       val dependencies = (Compile / dependencyClasspath).value
@@ -70,11 +68,7 @@ object AggregationChecks:
               path.getName
                 .startsWith("commons-math3"))
         )
-      val plugins = (Compile / scalacOptions).value
-        .filter(_.startsWith("-Xplugin:"))
-        .flatMap(_.stripPrefix("-Xplugin:").split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-        .map(file)
-        .filter(_.isFile)
+      val plugins = FixtureBuild.compilerPlugins((Compile / scalacOptions).value)
       val support = file(sys.props("microbench.scripted.support"))
       IO.write(
         evidence / "provenance.json",
@@ -90,13 +84,7 @@ object AggregationChecks:
               (fixtureSources ++ dependencies ++ plugins ++ Seq(
                 support / "AggregationChecks.scala",
                 (LocalRootProject / baseDirectory).value / "build.sbt"
-              )).map(path =>
-                ujson.Obj(
-                  "file" -> path.getName,
-                  "sha256" ->
-                    FixtureBuild.sha256(path)
-                )
-              )
+              )).map(FixtureBuild.fingerprint)
             )
           ),
           indent = 2

@@ -8,14 +8,6 @@ import org.openjdk.jmh.annotations.Mode
 
 class HarnessTest:
 
-  @Test def symmetricWorkersHaveIndividualGroups(): Unit =
-    val params = Execution.workerParams(3, 8)
-    assertEquals(3, params.getGroupIndex())
-    assertEquals(8, params.getGroupCount())
-    assertEquals(0, params.getGroupThreadIndex())
-    assertEquals(1, params.getGroupThreadCount())
-    assertEquals(1, params.getSubgroupThreadCount())
-
   @Test def studentTMatchesJmhDistribution(): Unit =
     for df <- Vector(1L, 2L, 3L, 5L, 10L, 30L, 100L, 1000L, 100000L, 10000000L) do
       val expected =
@@ -113,13 +105,13 @@ class HarnessTest:
     )
     assertEquals(0, descriptor.configuration.warmupIterations)
     assertEquals(1, descriptor.configuration.measurementIterations)
-    val combinations = Descriptor.combinations(descriptor, Map.empty)
+    val combinations = Descriptor.indexedCombinations(descriptor, Map.empty).map(_._1)
     assertEquals(4, combinations.size)
     assertTrue(combinations.exists(_("x") == ""))
     assertTrue(combinations.exists(_("x") == "a,b\ntext"))
     assertEquals(
       2,
-      Descriptor.combinations(descriptor, Map("y" -> Vector("3"))).size
+      Descriptor.indexedCombinations(descriptor, Map("y" -> Vector("3"))).size
     )
 
   @Test def commandLineValidation(): Unit =

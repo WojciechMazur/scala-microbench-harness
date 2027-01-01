@@ -59,8 +59,7 @@ private[sbtplugin] object JvmReport:
     if format == "html" then HtmlReport.render(entries)
     else
       val names = entries.flatMap(_.parameters.map(_._1)).distinct.sorted
-      val header = Vector("Benchmark", "Mode", "Threads", "Samples", "Score", "Score Error (99.9%)", "Unit") ++
-        names.map("Param: " + _)
+      val header = ResultTable.header(names)
       val rows = entries.map { entry =>
         val metadata = entry.metadata.toMap
         val parameters = entry.parameters.toMap

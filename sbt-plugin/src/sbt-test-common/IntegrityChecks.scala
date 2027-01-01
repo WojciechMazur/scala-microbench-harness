@@ -34,10 +34,9 @@ object IntegrityChecks:
   def settings(backend: String): Seq[Setting[?]] = Seq(
     verifyIntegrity := Def.uncached {
       val directory = baseDirectory.value
-      val repository = FixtureBuild.root
       val rows = ujson.read(IO.read(directory / "integrity.json")).arr
       val variant = if backend == "native" then backend + "-" + rows.head("native")("lto").str else backend
-      val evidence = repository / "target/execution-parity/integrity" / variant
+      val evidence = FixtureBuild.evidence / "integrity" / variant
       IO.delete(evidence)
       IO.createDirectory(evidence)
       val methods = Vector(
@@ -69,16 +68,7 @@ object IntegrityChecks:
         .filter(file => file.isFile && file.getName.startsWith("microbench-"))
       val fixtureSources = (Compile / sources).value
       val options = (Compile / scalacOptions).value
-      val plugins = options
-        .filter(_.startsWith("-Xplugin:"))
-        .flatMap(_.stripPrefix("-Xplugin:").split(java.io.File.pathSeparator))
-        .map(file)
-        .filter(_.isFile)
-      def hash(path: File): ujson.Value = ujson.Obj(
-        "file" -> path.getName,
-        "sha256" ->
-          FixtureBuild.sha256(path)
-      )
+      val plugins = FixtureBuild.compilerPlugins(options)
       val artifacts = (targetDirectory ** "*").get().filter(_.isFile)
       if backend == "native" then
         val executable = artifacts
@@ -159,7 +149,6 @@ object IntegrityChecks:
               "node-host.mjs",
               "progress-deadline.mjs",
               "worker-lifeline.mjs",
-              "output-relay.mjs",
               "console-writer.mjs"
             )(
               path.getName
@@ -198,7 +187,7 @@ object IntegrityChecks:
                   file(sys.props("microbench.scripted.support")) / name
                 ) ++
                 ((file(sys.props("microbench.scripted.support")).getParentFile / "test/integrity") ** "*.mjs")
-                  .get()).distinct.map(hash)
+                  .get()).distinct.map(FixtureBuild.fingerprint)
             )
           ),
           indent = 2

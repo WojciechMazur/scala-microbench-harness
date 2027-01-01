@@ -67,7 +67,7 @@ object PerfNormProfiler extends Profiler:
   /** `perf stat -x,` lines: value, unit, event, ...; events that were not counted are left out. Values of an event
     * split over several lines, as with hybrid CPUs, are summed.
     */
-  def parse(text: String): Vector[(String, Double)] =
+  def parse(text: String): Map[String, Double] =
     text.linesIterator
       .filterNot(line => line.trim.isEmpty || line.startsWith("#"))
       .flatMap { line =>
@@ -77,13 +77,11 @@ object PerfNormProfiler extends Profiler:
       }
       .toVector
       .groupMapReduce(_._1)(_._2)(_ + _)
-      .toVector
 
   /** Per-operation results, with JMH's derived CPI and IPC; events counted in user mode only end in `:u`. */
-  def normalize(counts: Vector[(String, Double)], operations: Long): Vector[ProfilerResult] =
-    val byEvent = counts.toMap
-    def count(event: String) = byEvent.get(event).orElse(byEvent.get(event + ":u"))
-    val perOperation = counts.sortBy(_._1).map { (event, value) =>
+  def normalize(counts: Map[String, Double], operations: Long): Vector[ProfilerResult] =
+    def count(event: String) = counts.get(event).orElse(counts.get(event + ":u"))
+    val perOperation = counts.toVector.sortBy(_._1).map { (event, value) =>
       ProfilerResult(event, value / operations, "#/op", AggregationPolicy.AVG)
     }
     val ratios =

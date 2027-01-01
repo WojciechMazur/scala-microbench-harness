@@ -77,7 +77,7 @@ private[runtime] object ForkEvents:
         if parts(2).isEmpty then Vector.empty
         else
           val entries = parts(2).split(";", -1)
-          require(entries.length <= 100000, "Invalid event profiler results")
+          require(entries.length <= ProfilerResult.MaxPerIteration, "Invalid event profiler results")
           entries.toVector.map { entry =>
             val values = entry.split(":", -1); require(values.length == 5, "Invalid event profiler result")
             ProfilerResult(

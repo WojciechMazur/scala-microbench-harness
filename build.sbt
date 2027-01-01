@@ -136,8 +136,8 @@ lazy val sbtPlugin = project
     crossScalaVersions := Seq(sbtScalaVersion),
     pluginCrossBuild / sbtVersion := "2.1.1",
     addSbtPlugin("org.scala-native" % "sbt-scala-native" % scalaNativeVersion),
-    addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0"),
-    addSbtPlugin("pl.project13.scala" % "sbt-jmh" % "0.4.8"),
+    addSbtPlugin("org.scala-js" % "sbt-scalajs" % sbtScalaJSVersion),
+    addSbtPlugin("pl.project13.scala" % "sbt-jmh" % sbtJmhVersion),
     scriptedBufferLog := false,
     scriptedLaunchOpts ++= Seq(
       "-Xmx1024m",

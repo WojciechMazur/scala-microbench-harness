@@ -51,11 +51,7 @@ class SamplingHistogram:
       }
   }.toVector
 
-  def merge(other: SamplingHistogram): Unit = other.entries.foreach { case (value, count) =>
-    val bucket = math.max(0, 54 - java.lang.Long.numberOfLeadingZeros(value))
-    if buckets(bucket) == null then buckets(bucket) = new Array[Long](1024)
-    buckets(bucket)((value >>> bucket).toInt) += count
-  }
+  def merge(other: SamplingHistogram): Unit = other.entries.foreach((value, count) => addCount(value, count))
 
   def addCount(value: Long, count: Long): Unit =
     require(count > 0)

@@ -25,7 +25,7 @@ import org.openjdk.jmh.results.AggregationPolicy
   * RUNNABLE. It runs for the whole trial, as V8 attributes samples in inlined functions only in code optimized while
   * it profiles; samples are counted by the iteration they fall in.
   */
-final class V8StackProfiler extends Profiler:
+object V8StackProfiler extends Profiler:
   def name: String = "stack"
   def description: String = "Stack profiler with V8's sampling CPU profiler"
 
@@ -60,7 +60,7 @@ final class V8StackProfiler extends Profiler:
           .toVector
           .map { triple =>
             val iteration = triple(0).asInstanceOf[Double].toInt
-            val stack = triple(1).asInstanceOf[String]
+            val stack = "RUNNABLE\n" + triple(1).asInstanceOf[String]
             iteration ->
               ProfilerResult("stack", triple(2).asInstanceOf[Double], "samples", AggregationPolicy.SUM, stack)
           }

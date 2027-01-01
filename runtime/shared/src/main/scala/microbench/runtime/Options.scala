@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 
 import microbench.internal.Ascii
 import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.runner.options.TimeValue
 
 final case class Options(
     includes: Vector[String] = Vector.empty,
@@ -54,10 +55,10 @@ final case class Options(
       overrides.get(key).fold(fallback)(Options.duration)
     def originalTime(
         key: String,
-        fallback: org.openjdk.jmh.runner.options.TimeValue
-    ): org.openjdk.jmh.runner.options.TimeValue =
+        fallback: TimeValue
+    ): TimeValue =
       if overrides.contains(key + ".time") then
-        new org.openjdk.jmh.runner.options.TimeValue(
+        new TimeValue(
           overrides(key + ".time").toLong,
           TimeUnit.valueOf(overrides(key + ".unit"))
         )
@@ -65,10 +66,10 @@ final case class Options(
         overrides
           .get(key)
           .map { value =>
-            try org.openjdk.jmh.runner.options.TimeValue.fromString(value)
+            try TimeValue.fromString(value)
             catch
               case _: NumberFormatException =>
-                org.openjdk.jmh.runner.options.TimeValue.nanoseconds(Options.duration(value))
+                TimeValue.nanoseconds(Options.duration(value))
           }
           .getOrElse(fallback)
     val threads = overrides.get("-t").fold(default.threads) {
@@ -134,7 +135,7 @@ object Options:
   /** A time override: nanoseconds for the configuration, with the given value and unit kept for reports. */
   private[runtime] def timeOverrides(
       key: String,
-      value: org.openjdk.jmh.runner.options.TimeValue
+      value: TimeValue
   ): Map[String, String] =
     Map(
       key -> (value.convertTo(TimeUnit.NANOSECONDS).toString + "ns"),
@@ -270,7 +271,7 @@ object Options:
             options.overrides.updated(key, java.lang.Boolean.parseBoolean(argument()).toString)
           )
         case "-w" | "-r" | "-to" =>
-          val value = org.openjdk.jmh.runner.options.TimeValue.fromString(argument())
+          val value = TimeValue.fromString(argument())
           options = options.copy(overrides = options.overrides ++ timeOverrides(key, value))
         case "-t" =>
           val value = argument()

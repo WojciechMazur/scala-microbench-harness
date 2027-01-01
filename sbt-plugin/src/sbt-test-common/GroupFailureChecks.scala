@@ -2,7 +2,6 @@ import java.util.concurrent.TimeUnit
 
 import scala.jdk.CollectionConverters.*
 
-import pl.project13.scala.sbt.JmhPlugin.JmhKeys.*
 import sbt.{*, given}
 import sbt.Keys.*
 
@@ -14,32 +13,10 @@ object GroupFailureChecks:
       val directory = baseDirectory.value
       val targetDirectory = target.value
       val converter = fileConverter.value
-      val classpath = (Jmh / fullClasspath).value.map(e => converter.toPath(e.data).toString)
-      val executable = java.nio.file.Paths
-        .get(sys.props("java.home"), "bin", if sys.props("os.name").startsWith("Windows") then "java.exe" else "java")
-      val command =
-        if backend == "jvm" then
-          Vector(
-            executable.toString,
-            "-Djmh.ignoreLock=true",
-            "-classpath",
-            classpath.mkString(java.io.File.pathSeparator),
-            "org.openjdk.jmh.Main"
-          )
-        else
-          Vector(
-            (targetDirectory ** "*")
-              .get()
-              .find(f => f.isFile && f.canExecute && Set("benchmarks", "benchmarks.exe")(f.getName))
-              .get
-              .getAbsolutePath
-          )
-      val repository = FixtureBuild.root
-      val evidence = repository / "target/execution-parity/group-failures" / backend
+      val command = FixtureBuild.benchmarkCommand(backend).value
+      val evidence = FixtureBuild.evidence / "group-failures" / backend
       IO.delete(evidence); IO.createDirectory(evidence)
-      val smoke = Vector(directory / "smoke.json", baseDirectory.value / "smoke.json")
-        .find(_.isFile)
-        .getOrElse(sys.error("Missing grouped smoke results"))
+      val smoke = directory / "smoke.json"
       val smokeResults = ujson.read(IO.read(smoke)).arr
       assert(smokeResults.size == 1 && smokeResults.head("benchmark").str.endsWith("GroupFailureBenchmark.pair"))
       IO.copyFile(smoke, evidence / "smoke.json")
@@ -133,9 +110,7 @@ object GroupFailureChecks:
           if stage == "invoke" then
             assert(events.exists(_.endsWith("peerEntered")), id + ": peer did not run")
             assert(events.exists(_.endsWith("peerReleased")) != stubborn, id + ": unexpected peer release")
-          val results =
-            if report.exists() && IO.read(report).trim.nonEmpty then ujson.read(IO.read(report)).arr.toVector
-            else Vector.empty
+          val results = FixtureBuild.results(report)
           assert(
             results.forall(_("benchmark").str.endsWith("GroupRecoveryBenchmark.execute")),
             id + ": failed group emitted measurements"
@@ -258,13 +233,7 @@ object GroupFailureChecks:
             "scala" -> scalaVersion.value,
             "jdk" -> sys.props("java.runtime.version"),
             "artifacts" -> ujson.Arr.from(
-              files.map(f =>
-                ujson.Obj(
-                  "file" -> f.getName,
-                  "sha256" ->
-                    FixtureBuild.sha256(f)
-                )
-              )
+              files.map(FixtureBuild.fingerprint)
             )
           ),
           indent = 2

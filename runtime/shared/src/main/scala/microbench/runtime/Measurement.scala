@@ -20,7 +20,6 @@ package microbench.runtime
 import java.util.concurrent.TimeUnit
 
 import org.openjdk.jmh.annotations.Mode
-import org.openjdk.jmh.infra.ThreadParams
 
 final case class TrialMetadata(
     startMillis: Long,
@@ -38,9 +37,6 @@ final case class IterationResult(
 )
 
 trait MeasurementMath:
-
-  private[runtime] def workerParams(index: Int, count: Int): ThreadParams =
-    new ThreadParams(index, count, index, count, 0, 1, 0, 1, 0, 1)
 
   private[runtime] def operations(
       mode: Mode,

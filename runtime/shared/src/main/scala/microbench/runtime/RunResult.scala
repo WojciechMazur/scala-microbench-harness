@@ -17,11 +17,14 @@
  */
 package microbench.runtime
 
+import java.util.concurrent.TimeUnit
+
 import scala.jdk.CollectionConverters.*
 
 import org.openjdk.jmh.annotations.Mode
 import org.openjdk.jmh.infra.BenchmarkParams
 import org.openjdk.jmh.results.{AggregationPolicy, Result}
+import org.openjdk.jmh.runner.options.TimeValue
 
 /** Measurements of one benchmark in one mode, with the statistics JMH reports for them. */
 final case class RunResult(
@@ -51,14 +54,7 @@ final case class RunResult(
       sampled = mode == Mode.SampleTime && metricKind.isEmpty
     )
   else if mode == Mode.SampleTime && metricKind.isEmpty then
-    val histogram = new SampleBuffer
-    forks.flatten.flatMap(_.workers).foreach(r => histogram.merge(r.samples))
-    Statistics(
-      histogram.entries.map { case (v, n) =>
-        v / Execution.unitNanos(configuration.unit) -> n
-      },
-      sampled = true
-    )
+    Statistics(SampleBuffer.scaled(forks.flatten.flatMap(_.workers), configuration.unit), sampled = true)
   else Statistics(forks.flatten.map(r => r.score -> 1L)))
 
   /** Member observations retain their original worker/fork/iteration boundaries. */
@@ -68,14 +64,14 @@ final case class RunResult(
       profilerResults
   }
 
+  /** The descriptor of a secondary result, which has no secondary results of its own. */
+  private def derived(label: String): Descriptor =
+    descriptor.copy(name = descriptor.name + ":" + label, members = Vector.empty, counters = Vector.empty)
+
   /** Profiler results aggregated over all measured iterations, as JMH's `ScalarResult`. Profiles with details are
     * reported as text, see [[profileDetails]].
     */
   private lazy val profilerResults: Vector[(String, RunResult)] =
-    if forks.forall(_.forall(_.profiles.isEmpty)) then Vector.empty
-    else profilerSecondaries
-
-  private def profilerSecondaries: Vector[(String, RunResult)] =
     // Each iteration's results by label, unit and policy.
     val indexed = forks.map(_.map { iteration =>
       iteration -> iteration.profiles.iterator.filter(_.detail.isEmpty).map(p => (p.label, p.unit, p.policy) -> p).toMap
@@ -85,8 +81,7 @@ final case class RunResult(
         profiles.get(key).map(p => IterationResult(p.value, iteration.workers))
       })
       label -> copy(
-        descriptor =
-          descriptor.copy(name = descriptor.name + ":" + label, members = Vector.empty, counters = Vector.empty),
+        descriptor = derived(label),
         forks = observations,
         metricKind = "SCALAR",
         statisticsOverride = Some(Statistics(observations.flatten.map(_.score -> 1L))),
@@ -106,6 +101,9 @@ final case class RunResult(
   private def percentileResults(prefix: String): Vector[(String, RunResult)] =
     if mode != Mode.SampleTime || metricKind.nonEmpty then Vector.empty
     else
+      val iterations = forks.map(_.map { iteration =>
+        iteration -> Statistics(SampleBuffer.scaled(iteration.workers, configuration.unit), sampled = true)
+      })
       Vector(
         "p0.00" -> 0.0,
         "p0.50" -> 50.0,
@@ -116,18 +114,9 @@ final case class RunResult(
         "p0.9999" -> 99.99,
         "p1.00" -> 100.0
       ).map { case (name, point) =>
-        val observations = forks.map(_.map { iteration =>
-          val buffer = new SampleBuffer
-          iteration.workers.foreach(worker => buffer.merge(worker.samples))
-          val stats = Statistics(
-            buffer.entries.map { case (v, n) => v / Execution.unitNanos(configuration.unit) -> n },
-            sampled = true
-          )
-          iteration.copy(score = stats.percentile(point))
-        })
+        val observations = iterations.map(_.map((iteration, stats) => iteration.copy(score = stats.percentile(point))))
         (prefix + name) -> copy(
-          descriptor =
-            descriptor.copy(name = descriptor.name + ":" + name, members = Vector.empty, counters = Vector.empty),
+          descriptor = derived(name),
           forks = observations,
           metricKind = "DERIVATIVE",
           statisticsOverride = Some(Statistics(Vector(statistics.percentile(point) -> 1L)))
@@ -147,14 +136,14 @@ final case class RunResult(
         })
         val threads = configuration.threads / descriptor.members.map(_.threads).sum * member.threads
         member.name -> copy(
-          descriptor = descriptor
-            .copy(name = descriptor.name + ":" + member.name, members = Vector.empty, counters = Vector.empty),
+          descriptor = derived(member.name),
           configuration = configuration.copy(threads = threads),
           forks = observations
         )
       }
 
-  private lazy val auxiliaryResults: Vector[(String, RunResult)] =
+  /** The benchmark's own `@AuxCounters`. */
+  private[runtime] lazy val auxiliaryResults: Vector[(String, RunResult)] =
     if descriptor.counters.isEmpty then Vector.empty
     else
       val observed = forks.flatten.flatMap(_.workers.flatMap(_.auxiliary.map(c => c.name -> c.kind))).toSet
@@ -177,14 +166,14 @@ final case class RunResult(
             Option.when(counters.nonEmpty)(IterationResult(score, counters.map(_._1)))
           })
           name -> copy(
-            descriptor =
-              descriptor.copy(name = descriptor.name + ":" + name, members = Vector.empty, counters = Vector.empty),
+            descriptor = derived(name),
             forks = observations,
             metricKind = kind,
             statisticsOverride = if kind == "EVENTS" then
               val scores = observations.flatten.map(_.score -> 1L)
               Some(Statistics(scores ++ Vector.fill(forks.flatten.size - scores.size)(0.0 -> 1L)))
-            else None
+            else None,
+            scalar = Option.when(kind == "EVENTS")(AggregationPolicy.SUM -> "#")
           )
       }
 
@@ -194,7 +183,7 @@ final case class RunResult(
     publicMetric.fold(statistics.percentile(rank))(_.getStatistics().getPercentile(rank))
 
   /** Results that add up rather than average: auxiliary event counters and summed profiler results. */
-  def summed: Boolean = metricKind == "EVENTS" || scalar.exists(_._1 == AggregationPolicy.SUM)
+  def summed: Boolean = scalar.exists(_._1 == AggregationPolicy.SUM)
 
   /** Profiler results combined by their largest or smallest value. */
   private def extreme: Boolean =
@@ -213,18 +202,9 @@ final case class RunResult(
     if summed || extreme then Vector(score, score) else Vector(score - scoreError, score + scoreError)
   )(_.getScoreConfidence().toVector)
 
-  def unit: String =
-    if publicMetric.nonEmpty then return publicMetric.get.getScoreUnit()
-    scalar.foreach((_, unit) => return unit)
-    if metricKind == "EVENTS" then return "#"
-    val suffix = configuration.unit match
-      case "NANOSECONDS"  => "ns"
-      case "MICROSECONDS" => "us"
-      case "MILLISECONDS" => "ms"
-      case "SECONDS"      => "s"
-      case "MINUTES"      => "min"
-      case "HOURS"        => "hr"
-      case "DAYS"         => "day"
+  def unit: String = publicMetric.map(_.getScoreUnit()).orElse(scalar.map(_._2)).getOrElse {
+    val suffix = TimeValue.tuToString(TimeUnit.valueOf(configuration.unit))
     if mode == Mode.Throughput then "ops/" + suffix else suffix + "/op"
+  }
 
 end RunResult

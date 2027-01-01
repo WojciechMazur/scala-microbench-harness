@@ -345,11 +345,6 @@ object Descriptor:
 
   end of
 
-  def combinations(
-      descriptor: Descriptor,
-      overrides: Map[String, Vector[String]]
-  ): Vector[Map[String, String]] = indexedCombinations(descriptor, overrides).map(_._1)
-
   def indexedCombinations(
       descriptor: Descriptor,
       overrides: Map[String, Vector[String]]

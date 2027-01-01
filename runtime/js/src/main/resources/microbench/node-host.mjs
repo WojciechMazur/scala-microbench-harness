@@ -235,7 +235,7 @@ if (argv[0] === '--supervise') {
     // Microseconds on the hrtime clock, for iteration boundaries.
     cpuProfileClock() { return Number(process.hrtime.bigint() / 1000n); },
     // Flattened [iteration, stack, samples, ...] for samples within the given [start, end) intervals of iterations.
-    // Each stack is the state and up to `lines` frames, top first, one per line.
+    // Each stack is up to `lines` frames, top first, one per line.
     cpuProfileStop(lines, intervals) {
       let profile;
       inspectorSession.post('Profiler.stop', (error, reply) => { if (error) throw error; profile = reply.profile; });
@@ -254,7 +254,7 @@ if (argv[0] === '--supervise') {
             if (frame.functionName === '(root)') break;
             frames.push(describeFrame(frame));
           }
-          key = 'RUNNABLE\n' + frames.join('\n');
+          key = frames.join('\n');
           stacks.set(id, key);
         }
         return key;
@@ -286,8 +286,7 @@ if (argv[0] === '--supervise') {
     validateOutput,
     write(file, text) { validateOutput(file); fs.writeFileSync(file, text, 'utf8'); },
     consoleWrite(bytes, channel, timeoutNanos) {
-      const fail = message => { const error = new Error(message); error.code = 'SCALA_BENCHMARK_OUTPUT'; throw error; };
-      if (consoleWriterFailed) fail('Console output channel is unusable');
+      if (consoleWriterFailed) throw new Error('Console output channel is unusable');
       if (!consoleWriter) {
         consoleWriter = new Worker(new URL('./console-writer.mjs', import.meta.url));
         consoleWriter.on('error', () => { consoleWriterFailed = true; });
@@ -302,7 +301,7 @@ if (argv[0] === '--supervise') {
       if (waited === 'timed-out' || Atomics.load(state, 0) !== 1) {
         consoleWriterFailed = true;
         const message = Buffer.from(signal, 4).toString('utf8').split('\0')[0];
-        fail(message || 'Console output timed out');
+        throw new Error(message || 'Console output timed out');
       }
     },
     progress(message) {
@@ -349,9 +348,8 @@ if (argv[0] === '--supervise') {
       if (userOutput.some(descriptor => descriptor !== undefined))
         throw new Error('Previous benchmark user output was not released');
       forkEvents = [];
-      const streams = JSON.parse(request).stdio === true;
-      const observing = JSON.parse(request).events === true;
-      const directOutput = JSON.parse(request).directOutput !== false;
+      const { stdio, events } = JSON.parse(request);
+      const streams = stdio === true, observing = events === true;
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'microbench-'));
       const requestFile = path.join(directory, 'request.json');
       const result = path.join(directory, 'result.json');
@@ -374,36 +372,14 @@ if (argv[0] === '--supervise') {
           if (descriptor !== undefined) fs.closeSync(descriptor);
           if (errorDescriptor !== undefined) fs.closeSync(errorDescriptor);
         }
-        if (directOutput && (fs.statSync(output).size > 0 || fs.statSync(errors).size > 0)) {
-          const budget = BigInt(timeoutNanos);
-          const milliseconds = Number(((budget + 999999n) / 1000000n) > 2147483647n ? 2147483647n : ((budget + 999999n) / 1000000n));
-          const relay = spawnSync(process.execPath, [fileURLToPath(new URL('./output-relay.mjs', import.meta.url)), output, errors], {
-            stdio: ['ignore', 'inherit', 'inherit'], timeout: Math.max(1, milliseconds), killSignal: 'SIGKILL'
-          });
-          if (relay.error || relay.status !== 0) {
-            let benchmarkFailure = '';
-            if (outcome.status === 0 && fs.existsSync(result) && fs.lstatSync(result).isFile()) {
-              try {
-                const text = fs.readFileSync(result, 'utf8');
-                if (text.trimStart().startsWith('{')) {
-                  const record = JSON.parse(text);
-                  if (record.failureVersion === 1) benchmarkFailure = `; ${record.benchmarkType}: ${record.message}`;
-                }
-              } catch { /* The runtime validates malformed records when output is healthy. */ }
-            }
-            const error = new Error(`Benchmark output relay failed or timed out; worker status ${outcome.status ?? outcome.signal}${benchmarkFailure}`);
-            error.code = 'SCALA_BENCHMARK_OUTPUT';
-            throw error;
-          }
-        }
         if (outcome.error) throw outcome.error;
         if (outcome.status !== 0) throw new Error(`Benchmark fork exited with ${outcome.status ?? outcome.signal}`);
         if (!fs.lstatSync(result).isFile()) throw new Error('Missing or non-regular benchmark result file');
         return JSON.stringify({ result: fs.readFileSync(result, 'utf8'),
-          output: directOutput ? '' : fs.readFileSync(output, 'utf8') + fs.readFileSync(errors, 'utf8') });
+          output: fs.readFileSync(output, 'utf8') + fs.readFileSync(errors, 'utf8') });
       } catch (error) {
         // A captured destination is replayed by Scala, including when no result can be returned.
-        if (!directOutput) error.benchmarkOutput = [output, errors]
+        error.benchmarkOutput = [output, errors]
           .filter(file => fs.existsSync(file) && fs.lstatSync(file).isFile())
           .map(file => fs.readFileSync(file, 'utf8')).join('');
         throw error;

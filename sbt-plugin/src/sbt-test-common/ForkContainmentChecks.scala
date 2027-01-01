@@ -12,25 +12,11 @@ object ForkContainmentChecks:
     verifyForkContainment := Def.uncached {
       val directory = baseDirectory.value
       val artifacts = (target.value ** "*").get().filter(_.isFile)
-      def artifact(predicate: File => Boolean): File =
-        artifacts.find(predicate).getOrElse(sys.error("Missing linked artifact"))
-      val command =
-        if backend == "native" then
-          Vector(
-            artifact(f => f.canExecute && (f.getName == "benchmarks" || f.getName == "benchmarks.exe")).getAbsolutePath
-          )
-        else
-          Vector(
-            "node",
-            "--import",
-            (file(
-              sys.props("microbench.scripted.support")
-            ).getParentFile / "test/fixtures/containment/tree-host.mjs").getAbsolutePath,
-            artifact(_.getName == "node-host.mjs").getAbsolutePath,
-            artifact(f => f.getName == "main.js" && f.getPath.contains("-opt/")).getAbsolutePath
-          )
-      val repository = FixtureBuild.root
-      val evidence = repository / "target/execution-parity/containment" / backend
+      val command = FixtureBuild.preloading(
+        FixtureBuild.benchmarkCommand(backend).value,
+        FixtureBuild.fixtures / "containment/tree-host.mjs"
+      )
+      val evidence = FixtureBuild.evidence / "containment" / backend
       IO.delete(evidence)
       IO.createDirectory(evidence)
       var observations = Vector.empty[ujson.Value]
@@ -154,13 +140,7 @@ object ForkContainmentChecks:
               (artifacts.filter(f =>
                 command.contains(f.getAbsolutePath) ||
                   Set("worker-lifeline.mjs", "progress-deadline.mjs")(f.getName) || f.getName.endsWith(".wasm")
-              ) ++ (Compile / sources).value).map(f =>
-                ujson.Obj(
-                  "file" -> f.getName,
-                  "sha256" ->
-                    FixtureBuild.sha256(f)
-                )
-              )
+              ) ++ (Compile / sources).value).map(FixtureBuild.fingerprint)
             )
           ),
           indent = 2

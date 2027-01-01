@@ -47,7 +47,7 @@ object Platform extends ProcessPlatform:
   }
 
   def description: String = "JVM (" + System.getProperty("java.vm.name", "unknown") + ")"
-  override def metadataSection: String = "jvmBackend"
+  def metadataSection: String = "jvmBackend"
 
   override def profilers: Vector[Profiler] = super.profilers ++ Vector(
     CompilerProfiler,
@@ -58,7 +58,7 @@ object Platform extends ProcessPlatform:
     )
   )
 
-  override def runtimeVersion: String = System.getProperty("java.vm.version", "unknown")
+  def runtimeVersion: String = System.getProperty("java.vm.version", "unknown")
 
   override def defaultBuildInfo: Seq[(String, String)] = Seq(
     "javaVersion" -> System.getProperty("java.version", "unknown"),
@@ -107,6 +107,7 @@ object Platform extends ProcessPlatform:
 
   private def supports(arguments: Vector[String]): Boolean =
     try
+      // Output is discarded rather than read, so that interrupting the caller ends the wait.
       val process = new ProcessBuilder((java +: arguments :+ "-version").asJava)
         .redirectErrorStream(true)
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -143,10 +144,8 @@ object Platform extends ProcessPlatform:
       .headOption
       .orElse(hierarchy(cls).flatMap(c => Option(c.getAnnotation(classOf[Fork]))).headOption)
 
-  private val blank = "blank_blank_blank_2014"
-
   private def declared(values: Array[String]): Option[Vector[String]] =
-    Option(values.toVector.filterNot(_ == blank)).filter(_.nonEmpty)
+    Option(values.toVector.filterNot(_ == Fork.BLANK_ARGS)).filter(_.nonEmpty)
 
   def workerCommand(suite: String, descriptor: Descriptor): Seq[String] =
     val cls = benchmarkClass(descriptor)

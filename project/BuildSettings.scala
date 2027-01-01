@@ -20,6 +20,8 @@ object BuildSettings:
   val sbtScalaVersion = "3.9.0"
 
   val scalaNativeVersion = "0.5.14"
+  val sbtScalaJSVersion = "1.22.0"
+  val sbtJmhVersion = "0.4.8"
 
   /** Node.js host modules of the Scala.js backend, under `microbench/`. */
   val nodeHostResources = "runtime/js/src/main/resources"

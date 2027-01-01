@@ -6,7 +6,6 @@ object ResultFormatChecks:
 
   def settings(backend: String): Seq[Def.Setting[?]] = Seq(
     verifyFactoryFiles := Def.uncached {
-      val repository = FixtureBuild.root
       val directory = baseDirectory.value
       val deferred = ujson.read(IO.read(directory / "factory-json-deferred.json"))(0)
       assert(deferred("primaryMetric")("rawData").arr.map(_.arr.map(_.num).toSeq).toSeq == Seq(Seq(10)))
@@ -48,7 +47,7 @@ object ResultFormatChecks:
           val text = IO.read(directory / s"factory-$mode.$format")
           assert(text.contains("execute") && text.contains("count"))
       end for
-      val evidence = repository / "target/execution-parity/formatters" / backend
+      val evidence = FixtureBuild.evidence / "formatters" / backend
       IO.createDirectory(evidence)
       (directory * "factory-*").get().filter(_.isFile).foreach(file => IO.copyFile(file, evidence / file.getName))
     }

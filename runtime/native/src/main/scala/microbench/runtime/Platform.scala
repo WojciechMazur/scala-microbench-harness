@@ -150,7 +150,8 @@ object Platform extends ProcessPlatform:
       "multithreading" -> LinktimeInfo.isMultithreadingEnabled.toString
     )
 
-  override def runtimeVersion: String = buildMetadata.toMap.getOrElse("scalaNativeVersion", "unknown")
+  def metadataSection: String = "native"
+  def runtimeVersion: String = buildMetadata.toMap.getOrElse("scalaNativeVersion", "unknown")
 
   @extern private object Native:
     @name("scala_benchmark_prepare_worker") def prepareWorker(): CInt = extern

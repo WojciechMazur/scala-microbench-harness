@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          native: ${{ matrix.platform == 'native' && 'true' || 'false' }}
+          native: ${{ matrix.platform == 'native' }}
       - uses: actions/setup-node@v6
         if: matrix.platform == 'js'
         with:
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          native: ${{ matrix.platform == 'native' && 'true' || 'false' }}
+          native: ${{ matrix.platform == 'native' }}
       - uses: actions/setup-node@v6
         with:
           node-version: '25'
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          native: ${{ matrix.platform == 'native' && 'true' || 'false' }}
+          native: ${{ matrix.platform == 'native' }}
       - uses: actions/setup-node@v6
         if: matrix.platform != 'native'
         with:
