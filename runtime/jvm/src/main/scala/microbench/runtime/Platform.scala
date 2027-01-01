@@ -35,6 +35,9 @@ class ControlFields:
 
 object Platform extends ProcessPlatform:
   def haltWorker(): Unit = Runtime.getRuntime.halt(1)
+
+  /** Asynchronous results complete on other threads while the benchmark thread waits. */
+  def requireAsyncWaiting(): Unit = ()
   def identity: microbench.Platform = microbench.Platform.JVM
 
   /** Tests may also name a hand-written suite object. */

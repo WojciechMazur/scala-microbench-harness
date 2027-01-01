@@ -35,11 +35,13 @@ object Inventory:
     validatePlatformTargets(cls)
     val generated = benchmarks(cls).groupBy(groupName).toList.sortBy(_._1).map { case (group, members) =>
       val restriction = groupRestriction(cls, members)
+      val async = members.map(member => validateAsync(cls, member).nonEmpty).exists(identity)
       val platforms = Expr.ofSeq(restriction.allowed.map(name => '{ Platform.valueOf(${ Expr(name) }) }))
       '{
         InventoryEntry(
           ${ Expr(cls.fullName + "." + group) },
-          Eligibility($platforms.toVector, ${ Expr(restriction.reasons) }.toVector)
+          Eligibility($platforms.toVector, ${ Expr(restriction.reasons) }.toVector),
+          ${ Expr(async) }
         )
       }
     }

@@ -76,6 +76,40 @@ class ConcurrentBenchmarks:
 Wide selections skip benchmarks that cannot run on the current platform. Naming such a benchmark exactly is an
 error.
 
+### Asynchronous benchmarks
+
+`@AsyncBenchmark` measures a benchmark until its result completes rather than until the method returns, on every
+platform, including Scala.js and Wasm, where nothing can block:
+
+```scala
+import scala.concurrent.{ExecutionContext, Future}
+import microbench.*
+
+@State(Scope.Benchmark)
+class FutureBenchmarks:
+  given ExecutionContext = ExecutionContext.global
+
+  @Benchmark @AsyncBenchmark def chained(): Future[Int] = Future(1).flatMap(x => Future(x + 1))
+```
+
+`Future` results are built in, and so are `CompletionStage` on the JVM and `js.Promise` on Scala.js. Other result
+types need a `given microbench.AsyncResult` declared in the benchmark class, inherited by it or declared in its
+companion object. As JMH requires, a benchmark class with fields, givens included, is a `@State`:
+
+```scala
+@State(Scope.Benchmark)
+class IOBenchmarks:
+  given AsyncResult[IO[Any]] = (io, completion) =>
+    io.unsafeRunAsync(_.fold(completion.fail, completion.succeed))(using IORuntime.global)
+
+  @Benchmark @AsyncBenchmark def pure(): IO[Int] = IO.pure(1)
+```
+
+Upstream JMH cannot await results, so `Jmh/run` on the JVM refuses `@AsyncBenchmark` benchmarks; run them on the
+JVM through [`microbench.run`](#register-suites-manually). A synchronous benchmark that returns an awaitable result
+is warned about at compile time: only creating the result is measured. See
+[compatibility](docs/compatibility.md#asynchronous-benchmarks) for how the time is measured.
+
 ## Run
 
 `Jmh/run` takes the JMH command-line options on every platform:

@@ -51,6 +51,9 @@ trait Suite:
       control: IterationControl
   ): RawResult
 
+  /** One invocation of an `@AsyncBenchmark`, with its states bound, or `null` for a synchronous benchmark. */
+  def asyncInvocation(benchmark: Int, environment: Environment): AsyncInvocation = null
+
 /** Configuration annotations of a benchmark. `None` leaves the mode-dependent JMH default in place. */
 final case class DeclaredConfiguration(
     warmupIterations: Option[Int] = None,
@@ -79,7 +82,8 @@ final case class BenchmarkMetadata(
     generatedTarget: String = "",
     members: Vector[GroupMember] = Vector.empty,
     counters: Vector[CounterDefinition] = Vector.empty,
-    warnings: Vector[String] = Vector.empty
+    warnings: Vector[String] = Vector.empty,
+    async: Boolean = false
 )
 
 final case class Parameter(name: String, values: Vector[String])
@@ -232,7 +236,8 @@ final case class Descriptor(
     eligibility: microbench.internal.Eligibility = microbench.internal.Eligibility(),
     generatedTarget: String = "",
     members: Vector[GroupMember] = Vector.empty,
-    counters: Vector[CounterDefinition] = Vector.empty
+    counters: Vector[CounterDefinition] = Vector.empty,
+    async: Boolean = false
 ):
 
   def capture(suite: Suite, environment: Environment, raw: RawResult): RawResult =
@@ -340,7 +345,8 @@ object Descriptor:
       metadata.eligibility,
       if metadata.generatedTarget.isEmpty then metadata.name else metadata.generatedTarget,
       metadata.members,
-      metadata.counters
+      metadata.counters,
+      metadata.async
     )
 
   end of
